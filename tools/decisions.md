@@ -10,8 +10,8 @@ Ariana asked (11/15) for an exact, gross count of every decision she has made bu
 | Building your own website (2410891c…) | 236 of your messages | all (from the export, 12/19) | 557 |
 | DJ mixing software in C++ (ef0cce24…) | 35 of your messages | all (from the export, 12/19) | 111 |
 | Rhino 3DM installation (912ce0af…) | 26 of your messages | all (from the export, 12/19) | 28 |
-| Claude Code session 99f620c9 (this working chat), from the 11/8 summary through 11/24 17:10 | all | all | 282 (72 from the pre-11/9 messages in the session summary, 140 from 11/9 to 11/15 12:29, 55 from 11/15 12:29 to 11/16 16:51: last card picks and exports, Claudia Sonnek Levy's card, wording passed as is, 02 narrow column, live counter page; 10 more by 18:27: hourglass counter in the card style, decisions.log tab, idle-time counting, push; 1 on 11/20: counter-only updates don't raise the version; 11/20 no spam protection for now; 11/24 counter line matches the goto line; 12/11 only two open items remain, repo notes updated to match) |
-| **Total** | | | **978** |
+| Claude Code session 99f620c9 (this working chat), from the 11/8 summary through 11/24 17:10 | all | all | 305 (72 from the pre-11/9 messages in the session summary, 140 from 11/9 to 11/15 12:29, 55 from 11/15 12:29 to 11/16 16:51: last card picks and exports, Claudia Sonnek Levy's card, wording passed as is, 02 narrow column, live counter page; 10 more by 18:27: hourglass counter in the card style, decisions.log tab, idle-time counting, push; 1 on 11/20: counter-only updates don't raise the version; 11/20 no spam protection for now; 11/24 counter line matches the goto line; 12/11 only two open items remain, repo notes updated to match; 23 on 12/19: UI/UX widgets brief, hourglass glass + sand, base fix, no animation, widget styles, autonomous counting) |
+| **Total** | | | **1001** |
 
 The session transcript only keeps messages from 11/15 on, so the part of the working chat before 11/8 cannot be recounted (checked 11/16).
 
@@ -26,3 +26,5 @@ Background counting: a send_later in the working chat every ~45 min reads ~40 mo
 
 
 12/19: the three old chats were counted in one pass from Ariana's claude.ai data export (conversations.json): each of her messages read, edited/resent duplicates counted once, same rule as above. Whole chats: 481 + 72 + 53 = 606 messages (hers and Claude's), for the hourglass scale.
+
+Standing (Ariana, 12/19): count every decision she makes in the working chat as it happens and push counter-only updates on your own (no approval needed, no version bump); no more exports needed.

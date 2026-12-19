@@ -855,7 +855,7 @@ body .lead,body .blocks p,body .abd-l:not(.h){hyphens:manual}
 .dcs{max-width:1100px;margin:0 auto;color:#262D14}
 .dcs-card{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:clamp(18px,4vw,56px);align-items:center;position:relative;padding:clamp(18px,3.4vw,48px);border-radius:22px;background:radial-gradient(90% 120% at 30% 40%,rgb(241 228 236/.75) 0,rgb(230 220 203/.6) 55%,rgb(217 208 194/.55) 100%);box-shadow:0 30px 60px -24px rgb(60 36 16/.35)}
 .dcs-card::after{content:"";position:absolute;inset:14px;border:1px solid rgb(107 66 38/.45);border-radius:14px;pointer-events:none}
-.dcs-hg svg{width:100%;max-height:56vh;aspect-ratio:320/500;display:block;margin:0 auto;overflow:visible}
+.dcs-hg canvas{width:100%;max-height:56vh;aspect-ratio:320/500;display:block;margin:0 auto;object-fit:contain}
 .dcs-cap{text-align:center;font:500 .72rem var(--f-mono);color:#6B4226;margin:14px 0 0}.dcs-cap i{font-style:normal;opacity:.6}
 .dcs h2{margin:0;white-space:nowrap;hyphens:manual;font:800 clamp(30px,3.9vw,60px)/.92 'Syne',sans-serif;letter-spacing:-.045em;color:#262D14}
 .dcs-num{font:800 clamp(64px,7.6vw,124px)/.85 'Syne',sans-serif;letter-spacing:-.05em;color:#FF31D6;margin:18px 0 10px}
@@ -1128,26 +1128,33 @@ function abDesk(D){const d=document.createElement('div');d.innerHTML=D.about;con
 function dcs(D){const S=D.site||{},src=S.sources||[],f=n=>Number(n||0).toLocaleString('en-US');let T=0,R=0;
  const rows=src.map(s=>{const t=+s.turns||0,r=Math.min(+s.read||0,t||1e9);T+=t;R+=r;const p=t?Math.round(r/t*100):(s.done?100:0);
   return `<div class="dcs-r"><span>${esc(s.name||'')}: </span><b>${f(s.count)}</b><span class="dcs-b"><i style="width:${p}%"></i></span><span class="dcs-t">// ${t?f(r)+' / '+f(t)+' turns read · '+p+'%'+(s.status?' · '+esc(s.status):''):esc(s.status||'read in full')}</span></div>`}).join('');
- return `<section class="dcs" hidden aria-label="Decisions made"><div class="dcs-card"><div class="dcs-hg"><svg viewBox="-160 -250 320 500" role="img" aria-label="Hourglass: ${T?Math.round(R/T*100):0}% of the chat history read"></svg><p class="dcs-cap">// hourglass <i>· history read</i></p></div>
+ return `<section class="dcs" hidden aria-label="Decisions made"><div class="dcs-card"><div class="dcs-hg"><canvas role="img" aria-label="Hourglass: the glass is all of our work, the sand your decisions, ${Math.round((+S.share||0)*100)}% full"></canvas><p class="dcs-cap">// glass = all of our work <i>· sand = your decisions</i></p></div>
   <div class="dcs-tx"><h2>Decisions<br>made</h2><p class="dcs-num">${f(S.decisions)}</p><p class="dcs-sub"><em>// v${esc(S.v||'')}</em>${S.updated?' · updated '+esc(S.updated):''}</p>
   <div class="dcs-ex"><span class="k">export</span> {${rows}}</div><p class="dcs-bar"><b>read</b>(${f(R)} / ${f(T)} turns · ${T?Math.round(R/T*100):0}%)</p>${S.note?`<p class="dcs-note">${esc(S.note)}</p>`:''}</div></div></section>`}
-function dcsDraw(box,D){const svg=box.querySelector('svg');if(!svg||svg.childNodes.length)return;const S=D.site||{};let T=0,R=0;(S.sources||[]).forEach(s=>{const t=+s.turns||0;T+=t;R+=Math.min(+s.read||0,t)});const fr=T?R/T:0;
- const NS='http://www.w3.org/2000/svg',H=200,W=120,el=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e};
- const prof=y=>{const a=Math.abs(y)/H;return W*(.07+.93*Math.pow(Math.sin(Math.min(a,1)*Math.PI/2),1.7)*(a>.9?1-(a-.9)*1.6:1))};
- const sil=[];for(let y=-H;y<=H;y+=4)sil.push([prof(y),y]);
- const d='M'+sil.map(([x,y])=>x.toFixed(1)+','+y).join(' L')+' L'+sil.slice().reverse().map(([x,y])=>(-x).toFixed(1)+','+y).join(' L')+'Z';
- const defs=el('defs',{}),cp=el('clipPath',{id:'dcs-in'},defs);el('path',{d},cp);
- const pt=el('pattern',{id:'dcs-gr',width:6,height:6,patternUnits:'userSpaceOnUse'},defs);el('rect',{width:6,height:6,fill:'#B88A5E'},pt);el('circle',{cx:1.5,cy:1.5,r:.9,fill:'#6B4226',opacity:.55},pt);el('circle',{cx:4.5,cy:4.2,r:.7,fill:'#FF31D6',opacity:.5},pt);
- el('ellipse',{cx:0,cy:H+30,rx:W*1.05,ry:9,fill:'none',stroke:'#6B4226','stroke-dasharray':'3 5',opacity:.5});
- const sand=el('g',{'clip-path':'url(#dcs-in)'}),top=(1-fr)*H*.82,bot=fr*H*.82;
- if(top>1){el('rect',{x:-W,y:-top-4,width:2*W,height:top+4,fill:'url(#dcs-gr)'},sand);el('ellipse',{cx:0,cy:-top-4,rx:prof(-top-4),ry:prof(-top-4)*.2,fill:'#C99A6C'},sand)}
- if(bot>1){const yb=H-bot;el('rect',{x:-W,y:yb,width:2*W,height:bot+4,fill:'url(#dcs-gr)'},sand);el('path',{d:`M${-W},${yb} Q0,${yb-Math.min(30,bot*.6)} ${W},${yb} Z`,fill:'url(#dcs-gr)'},sand)}
- if(fr<1&&top>1){const s=el('line',{x1:0,y1:0,x2:0,y2:H-bot-2,stroke:'#6B4226','stroke-width':2,'stroke-dasharray':'2 6'},sand);if(!matchMedia('(prefers-reduced-motion:reduce)').matches&&s.animate)s.animate([{strokeDashoffset:0},{strokeDashoffset:-32}],{duration:900,iterations:Infinity})}
- const w=el('g',{fill:'none',stroke:'#FF31D6','stroke-width':.8});
- for(let y=-H;y<=H;y+=10){const r=prof(y);el('ellipse',{cx:0,cy:y,rx:r.toFixed(1),ry:(r*.2).toFixed(1),opacity:Math.abs(y)%40===0?.95:.45},w)}
- for(let k=0;k<16;k++){const a=k/16*Math.PI*2,c=Math.cos(a),s=Math.sin(a);el('path',{d:'M'+sil.map(([x,y])=>(x*c).toFixed(1)+','+(y+x*.2*s).toFixed(1)).join(' L'),opacity:s>0?.9:.3},w)}
- for(const y of [-H-8,H+8]){el('ellipse',{cx:0,cy:y,rx:W*1.18,ry:W*.24,fill:'rgb(241 228 236/.6)',stroke:'#6B4226','stroke-width':1.2});el('ellipse',{cx:0,cy:y+(y<0?-10:10),rx:W*1.18,ry:W*.24,fill:'none',stroke:'#6B4226','stroke-width':1.2})}
- for(const x of [-W*1.08,W*1.08])el('line',{x1:x,y1:-H-6,x2:x,y2:H+6,stroke:'#6B4226','stroke-width':1.6})}
+function dcsDraw(box,D){const cv=box.querySelector('canvas');if(!cv||cv.dataset.d)return;cv.dataset.d=1;const S=D.site||{},F=Math.max(0,Math.min(.5,+S.share||0));
+ /* glass hourglass (12/19): the glass is all of our work, the sand your decisions, filled by real volume; static, no animation */
+ const Wc=320,Hc=500,dpr=Math.min(3,devicePixelRatio||1),CX=160,CY=238,H=184,W=101;cv.width=Wc*dpr;cv.height=Hc*dpr;const g=cv.getContext('2d');g.scale(dpr,dpr);
+ let sd=7;const rnd=()=>(sd=(sd*16807)%2147483647)/2147483647;
+ const prof=y=>{const a=Math.abs(y)/H;return W*(.06+.94*Math.pow(Math.sin(Math.min(a,1)*Math.PI/2),1.7)*(a>.9?1-(a-.9)*1.6:1))};
+ let Vt=0;for(let y=-H;y<H;y+=.5){const r=prof(y+.25);Vt+=r*r}let v=0,yb=H;while(yb>0&&v<F*Vt){const r=prof(yb-.25);v+=r*r;yb-=.5}
+ const mound=Math.min(16,(H-yb)*.22),surf=x=>{const w=prof(yb);return yb-mound*Math.max(0,1-x*x/(w*w))};
+ const path=()=>{g.beginPath();for(let y=-H;y<=H;y+=2)g.lineTo(CX+prof(y),CY+y);for(let y=H;y>=-H;y-=2)g.lineTo(CX-prof(y),CY+y);g.closePath()};
+ const cap=(y,s)=>{g.fillStyle='rgba(255,255,255,.35)';g.beginPath();g.ellipse(CX,y,W*1.2,W*.2,0,0,7);g.fill();g.strokeStyle='#FF31D6';g.lineWidth=.9;g.beginPath();g.ellipse(CX,y,W*1.2,W*.2,0,0,7);g.stroke();
+  g.beginPath();g.ellipse(CX,y+s*7,W*1.2,W*.2,0,0,Math.PI*(s>0?1:2),s<0);g.stroke();g.beginPath();g.moveTo(CX-W*1.2,y);g.lineTo(CX-W*1.2,y+s*7);g.moveTo(CX+W*1.2,y);g.lineTo(CX+W*1.2,y+s*7);g.stroke()};
+ let sh=g.createRadialGradient(CX,CY+H+30,4,CX,CY+H+30,W*1.5);sh.addColorStop(0,'rgba(60,40,20,.3)');sh.addColorStop(1,'rgba(60,40,20,0)');g.fillStyle=sh;g.beginPath();g.ellipse(CX,CY+H+30,W*1.5,18,0,0,7);g.fill();
+ cap(CY+H+2,1); /* the base sits behind the glass, so its rim never crosses it */
+ g.save();path();g.clip();const gl=g.createLinearGradient(CX-W,0,CX+W,0);gl.addColorStop(0,'rgba(255,255,255,.34)');gl.addColorStop(.35,'rgba(255,255,255,.1)');gl.addColorStop(.7,'rgba(235,245,240,.16)');gl.addColorStop(1,'rgba(255,255,255,.3)');g.fillStyle=gl;g.fillRect(0,0,Wc,Hc);
+ if(F>0){g.save();g.beginPath();g.moveTo(CX-W*1.2,CY+H+4);for(let x=-W*1.2;x<=W*1.2;x+=2)g.lineTo(CX+x,CY+surf(x));g.lineTo(CX+W*1.2,CY+H+4);g.closePath();g.clip();
+  const lg=g.createLinearGradient(0,CY+yb-mound,0,CY+H);lg.addColorStop(0,'#C59466');lg.addColorStop(1,'#9C6E46');g.fillStyle=lg;g.fillRect(0,CY+yb-mound-2,Wc,H);
+  const cols=['#E8C49A','#D4A574','#A8764B','#7C5232','#5E3A20','#F2DDBE'],y0=CY+yb-mound-2,hh=CY+H-y0;
+  for(let i=0,n=Math.round(W*2.4*hh*.9);i<n;i++){g.globalAlpha=.35+rnd()*.6;g.fillStyle=rnd()<.012?'#FF31D6':cols[(rnd()*6)|0];g.beginPath();g.arc(CX-W*1.2+rnd()*W*2.4,y0+rnd()*hh,.25+rnd()*.7,0,7);g.fill()}g.globalAlpha=1;
+  const sg=g.createLinearGradient(0,CY+yb-mound,0,CY+yb+24);sg.addColorStop(0,'rgba(255,240,215,.38)');sg.addColorStop(1,'rgba(255,240,215,0)');g.fillStyle=sg;g.fillRect(0,CY+yb-mound-2,Wc,40);g.restore()}
+ g.lineWidth=9;g.strokeStyle='rgba(255,255,255,.18)';path();g.stroke();g.restore();
+ g.lineWidth=1.5;g.strokeStyle='rgba(255,255,255,.8)';path();g.stroke();g.lineWidth=.6;g.strokeStyle='rgba(70,55,40,.45)';path();g.stroke();
+ const line=(o,a,w,lo,hi)=>{g.beginPath();for(let y=lo;y<=hi;y+=3)g.lineTo(CX+prof(y)*o,CY+y);g.strokeStyle=`rgba(255,255,255,${a})`;g.lineWidth=w;g.lineCap='round';g.stroke()};
+ for(const [lo,hi] of [[-H*.92,-H*.12],[H*.18,H*.92]]){line(-.78,.85,2,lo,hi);line(-.62,.32,4.5,lo,hi)}line(.84,.4,1,-H*.85,-H*.3);line(.84,.4,1,H*.3,H*.85);
+ g.fillStyle='rgba(255,255,255,.7)';g.beginPath();g.ellipse(CX-prof(0)*.3,CY,.9,6,0,0,7);g.fill();
+ cap(CY-H-6,-1);g.strokeStyle='#5F7300';g.lineWidth=1.3;for(const x of [-W*1.1,W*1.1]){g.beginPath();g.moveTo(CX+x,CY-H-2);g.lineTo(CX+x,CY+H+2);g.stroke()}}
 /* resume.md (11/11): the playful resume as a tab of About. Olive on sand, the Lion Stone wireframe behind the name, no boxes; roles as rows with the skills Ariana assigned (data.json resume.skills, keyed by employer + role). */
 function rsm(D){const R=D.resume||{},slug=x=>x.toLowerCase().replace(/&amp;|&/g,'and').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
   const it=a=>{const d=document.createElement('div');d.innerHTML=a;const q=k=>d.querySelector(k)?.innerHTML||'';const [role,loc='']=q('.role').split(' · ');return{org:q('h3'),when:q('.when'),role,loc,text:d.querySelector('article>p:not(.role)')?.innerHTML||''}};
