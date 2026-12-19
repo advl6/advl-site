@@ -19,6 +19,9 @@ Live counter page (claude.ai artifact, Ariana watches it): https://claude.ai/art
 
 Background counting: a send_later in the working chat every ~45 min reads ~40 more turns while Ariana is away (her request 11/16) and pushes only data.json `site` + this ledger (counter data, approved 11/16).
 
+## Ongoing counting (Ariana, 12/19)
+Count every decision Ariana makes in each working session as it happens, without being asked, and push the counter (data.json `site` + this ledger + the counter page db) on your own at the end of each turn that adds decisions. Counter-only pushes don't raise `site.v`. Wedding and other non-site personal projects still count only if she says so (12/3: the wedding invites don't).
+
 ## How to update
 - After each working session, count Ariana's decisions in that session, add them here and to `site.decisions`.
 - When usage allows, read the next few dozen turns of an old chat (read_conversation with the page token), count, update the table and `site.decisions`.
