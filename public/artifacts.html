@@ -40,6 +40,26 @@
 @font-face{font-family:'Syne';font-style:normal;font-display:swap;font-weight:500;src:url(fonts/syne-latin-500-normal.woff2) format('woff2')}
 @font-face{font-family:'Syne';font-style:normal;font-display:swap;font-weight:700;src:url(fonts/syne-latin-700-normal.woff2) format('woff2')}
 @font-face{font-family:'Syne';font-style:normal;font-display:swap;font-weight:800;src:url(fonts/syne-latin-800-normal.woff2) format('woff2')}
+
+/* advl closet (project 01): the demo app inside an iPhone 17 Pro Max in Cosmic Orange (12/20). Screen 440 x 956 pt, scaled by --s */
+.clo{display:flex;gap:clamp(28px,5vw,72px);align-items:flex-start;flex-wrap:wrap;margin:8px 0 24px}
+.clo-side{flex:1 1 300px;max-width:520px;margin:0}
+.iph{--s:.74;flex:none;width:calc(476px*var(--s));height:calc(992px*var(--s));position:relative;margin:0}
+.iph-band{position:absolute;inset:0;border-radius:calc(84px*var(--s));background:linear-gradient(135deg,#F7A15A 0%,#EA7A32 30%,#C9561A 62%,#F08A3E 100%);box-shadow:0 30px 70px rgb(0 0 0/.35),inset 0 0 0 calc(1.5px*var(--s)) rgb(255 255 255/.35)}
+.iph-btn{position:absolute;width:calc(5px*var(--s));border-radius:3px;background:linear-gradient(90deg,#B84E16,#F08A3E)}
+.iph-btn.a{left:-3px;top:17%;height:3.5%}.iph-btn.b{left:-3px;top:24%;height:7%}.iph-btn.c{left:-3px;top:33%;height:7%}.iph-btn.d{right:-3px;top:28%;height:11%}.iph-btn.e{right:-3px;top:58%;height:7%}
+.iph-glass{position:absolute;inset:calc(8px*var(--s));border-radius:calc(77px*var(--s));background:#14100c;padding:calc(10px*var(--s))}
+.iph-scr{display:block;width:calc(440px*var(--s));height:calc(956px*var(--s));border-radius:calc(68px*var(--s));overflow:hidden;position:relative;background:#F6EFE2}
+.iph-scr iframe{width:440px;height:956px;border:0;transform:scale(var(--s));transform-origin:0 0;display:block}
+.iph-di{position:absolute;top:calc(22px*var(--s));left:50%;transform:translateX(-50%);width:calc(126px*var(--s));height:calc(37px*var(--s));border-radius:99px;background:#0b0907;z-index:2;pointer-events:none}
+@media (max-width:1023px){.iph{--s:.7;margin:0 auto}.clo{justify-content:center}}
+@media (max-width:420px){.iph{--s:.64}}
+@media (max-width:360px){.iph{--s:.58}}
+
+/* advl closet on phones: the app alone, full screen, no site around it (12/20) */
+#clo-full{position:fixed;inset:0;z-index:2147483000;background:#F6EFE2;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#clo-full iframe{display:block;width:100%;height:100%;border:0}
+html.clo-on,html.clo-on body{background:#F6EFE2!important;overflow:hidden}
 </style>
 <script src="config.js"></script>
 <title>Artifacts · Ariana Dorothea Levy</title>
@@ -949,7 +969,7 @@ body.rsm-on[data-route=about] .abd-facts .cm{color:#5F7300;opacity:.8}
 @media (max-width:720px){body.rsm-on[data-route=about] #view>h1.big{font-family:'Syne',var(--f-disp);font-weight:800;letter-spacing:-.035em}}
 
 /* 11/14 audit pass: pages with pale backgrounds get a deeper veil so text and thumbnails hold; small mono lines a step larger on desktop */
-body[data-route=p04] .frost,body[data-route=p14] .frost{background:linear-gradient(rgb(10 14 26/.5),rgb(10 14 26/.62))}
+body[data-route=p05] .frost,body[data-route=p15] .frost{background:linear-gradient(rgb(10 14 26/.5),rgb(10 14 26/.62))}
 @media (min-width:1024px){
 .abd-l.c{font-size:.76rem}
 .abd-l.code{font-size:.84rem}
@@ -1255,7 +1275,7 @@ const cfg={
  bgFor:k=>{const set=window.ADVL_BG.sets.find(x=>x.key===(document.documentElement.dataset.bg||''))||window.ADVL_BG.sets[0];return set.map[k]||(k==='works'&&(set.map.background))||({works:'frost/collage.webp',background:'frost/collage.webp',about:'frost/collage_alt.webp',artifacts:'frost/mural_bg.webp',lot:'frost/lot.webp'})[k]},
  onRoute(r){if(r.tab!=='artifacts'&&window.ADVL_VIEWER)ADVL_VIEWER.close();if(A._roomEl&&r.tab!=='artifacts')A._roomEl.style.display='none';if(r.tab==='artifacts'&&A.room)A.room.start()},
  landing(v){A.door(v,'arch')},
- home(v,D){v.innerHTML=`<section class="home"><p class="lvl">L0<span class="lvn"> · Home</span></p><h1 class="name"><span>Ariana</span><span>Dorothea</span><span>Levy</span></h1><p class="role">${esc(D.title)}</p><p class="hint">San Francisco</p></section><nav class="mcasc" aria-label="Featured projects">${[2,6,8,9,7,3].map((n,k)=>{const p=D.projects.find(x=>+x.num===n);return p?`<a href="#p${p.num}" style="--k:${k}" aria-label="Open ${esc(A.strip(p.t))}" class="${k?'':'on'}"><span>${p.num}</span><img src="img/tread/${p.num}.webp?v=3" alt=""></a>`:''}).join('')}</nav><div class="h3-arc" aria-hidden="true"></div><div class="h3" role="group" aria-label="3D models, drag to turn"></div>`;
+ home(v,D){v.innerHTML=`<section class="home"><p class="lvl">L0<span class="lvn"> · Home</span></p><h1 class="name"><span>Ariana</span><span>Dorothea</span><span>Levy</span></h1><p class="role">${esc(D.title)}</p><p class="hint">San Francisco</p></section><nav class="mcasc" aria-label="Featured projects">${[3,7,9,10,8,4].map((n,k)=>{const p=D.projects.find(x=>+x.num===n);return p?`<a href="#p${p.num}" style="--k:${k}" aria-label="Open ${esc(A.strip(p.t))}" class="${k?'':'on'}"><span>${p.num}</span><img src="img/tread/${p.num}.webp?v=4" alt=""></a>`:''}).join('')}</nav><div class="h3-arc" aria-hidden="true"></div><div class="h3" role="group" aria-label="3D models, drag to turn"></div>`;
   {const ps=[...v.querySelectorAll('.mcasc a')];let k=0;const t=setInterval(()=>{if(!ps[0]||!ps[0].isConnected)return clearInterval(t);if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;ps[k].classList.remove('on');k=(k+1)%ps.length;ps[k].classList.add('on')},4200)}
   const h=v.querySelector('.h3'),mq=matchMedia('(min-width:1024px)');
   if(mq.matches)ADVL_HOME3D.mount(h);else mq.addEventListener('change',function f(e){if(e.matches&&h.isConnected){mq.removeEventListener('change',f);ADVL_HOME3D.mount(h)}})},

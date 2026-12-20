@@ -127,6 +127,7 @@ const CSS = `
 body:not([data-phase=ui]) .tk,body[data-route=landing] .tk,body.cine .tk{opacity:0;pointer-events:none}
 .tk-btn{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;padding:7px 12px 7px 9px;border-radius:999px;border:1px solid var(--edge);
   background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);letter-spacing:.08em;text-transform:uppercase;font:inherit;color:inherit}
+.tk>.tk-btn{zoom:.4} /* 60% smaller (Ariana, 12/19); the panel keeps its size */
 .tk-btn b{font:400 .95rem/1 var(--f-disp);letter-spacing:0;text-transform:none;width:22px;height:22px;display:grid;place-items:center;border-radius:50%;border:1px solid var(--acc)}
 .tk-btn:hover,.tk-btn[aria-expanded=true]{border-color:var(--acc)}
 .tk-btn:focus-visible,.tk-panel :focus-visible{outline:2px solid var(--acc);outline-offset:2px}

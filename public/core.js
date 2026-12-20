@@ -126,6 +126,7 @@ function render() {
   CFG.onRoute && CFG.onRoute(r, prev);
   wireBlocks(view);
   audSync(view);
+  closetSync(view);
   perform();
 }
 window.addEventListener('hashchange', go);
@@ -140,6 +141,20 @@ function audSync(view) {
   audP = audP || new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'auditory.js'; s.onload = ok; s.onerror = () => { audP = null; no(); }; document.head.appendChild(s); });
   audP.then(() => { if (el.isConnected) ADVL_AUD.mount(el); }).catch(() => { el.innerHTML = '<p class="soft">The beat maker didn’t load. Refresh the page to try again.</p>'; });
 }
+
+/* ---------- advl closet (project 01) ----------
+   on phones the page opens as the app alone (Ariana, 12/20): the demo fills the whole screen, above the site's frame and navigation.
+   It sits on <body> because the page's glass slab would otherwise hold it in place; leaving the page (Back) removes it. */
+const CLO_PHONE = matchMedia('(max-width:720px)');
+function closetSync(view) {
+  const old = $('#clo-full'); old && old.remove(); document.documentElement.classList.remove('clo-on');
+  if (!$('.clo', view) || !CLO_PHONE.matches) return;
+  const d = document.createElement('div'); d.id = 'clo-full';
+  d.innerHTML = '<iframe src="closet-demo.html?full" title="advl closet, demo with sample pieces"></iframe>';
+  const f = $('.clo iframe', view); f && f.remove();  /* the framed copy under it would only load for nothing */
+  document.body.appendChild(d); document.documentElement.classList.add('clo-on');
+}
+CLO_PHONE.addEventListener('change', () => closetSync($('#view')));
 
 /* ---------- content blocks ---------- */
 const img = k => (k.includes('/') ? k : `g/${k}.webp`);
@@ -198,6 +213,9 @@ const R = {
   poem: b => `<div class="poem">${b.x.map(l => l ? `<span>${esc(l)}</span>` : '<br>').join('')}</div>`,
   /* advl auditory: the beat maker mounts here (auditory.js, loaded only on this page) */
   auditory: () => '<div class="aud" data-aud></div>',
+  /* advl closet: the demo app (closet-demo.html, sample pieces) running inside an orange iPhone 17 Pro Max, 440 x 956 pt; the app's sections beside it */
+  closet: b => `<div class="clo"><figure class="iph" aria-label="advl closet running on an iPhone 17 Pro Max in Cosmic Orange"><span class="iph-band"></span><span class="iph-btn a"></span><span class="iph-btn b"></span><span class="iph-btn c"></span><span class="iph-btn d"></span><span class="iph-btn e"></span>
+    <span class="iph-glass"><span class="iph-scr"><span class="iph-di"></span><iframe src="closet-demo.html" title="advl closet, demo with sample pieces" loading="lazy"></iframe></span></span></figure>${b.side ? `<dl class="items clo-side">${b.side.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}</div>`,
 };
 A.blocks = bl => bl.map(b => (R[b.t] ? R[b.t](b) : '')).join('');
 /* a film cut into parts on a project page: two stacked videos, the next part loaded while this one plays,

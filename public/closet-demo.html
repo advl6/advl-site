@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>advl closet · demo</title>
+<style>
+/* advl closet, demo build: runs inside the orange iPhone 17 Pro Max frame on the project page (440 x 956 pt).
+   Sample pieces are drawn shapes; the real app uses Ariana's own cut-out photos. Sand palette (hourglass colours, no black). */
+@font-face{font-family:'Hanken Grotesk';font-weight:400;src:url(fonts/hanken-grotesk-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:'Hanken Grotesk';font-weight:500;src:url(fonts/hanken-grotesk-latin-500-normal.woff2) format('woff2')}
+@font-face{font-family:'Hanken Grotesk';font-weight:600;src:url(fonts/hanken-grotesk-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:'JetBrains Mono';font-weight:400;src:url(fonts/jetbrains-mono-latin-400-normal.woff2) format('woff2')}
+:root{--ink:#262D14;--mut:#5A6140;--acc:#5F7300;--wire:#E62CC0;--tile:#FBF6EC;--line:#262D1424;--on:#F6EFE2}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;overflow:hidden}
+body{font:16px/1.35 'Hanken Grotesk',system-ui,sans-serif;color:var(--ink);background:linear-gradient(170deg,#F6EFE2,#EDE4D2 55%,#E2D6BF);display:flex;flex-direction:column;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.sb{height:62px;display:flex;align-items:center;justify-content:space-between;padding:6px 34px 0 46px;font-weight:600;font-size:17px;flex:none}
+.sb i{font-style:normal;font-size:13px;letter-spacing:1px}
+.hd{display:flex;justify-content:space-between;align-items:baseline;padding:10px 26px 12px;flex:none}
+.hd b{font:400 20px 'JetBrains Mono',monospace;color:var(--acc)}
+.hd span{font:400 13px 'JetBrains Mono',monospace;color:var(--mut)}
+main{flex:1;overflow-y:auto;overflow-x:hidden;padding-bottom:16px;scrollbar-width:none}
+main::-webkit-scrollbar{display:none}
+.pills{display:flex;gap:7px;padding:0 26px 12px;overflow-x:auto;scrollbar-width:none;flex:none}
+.pills::-webkit-scrollbar{display:none}
+.pill{flex:none;font-size:15px;padding:8px 14px;border-radius:999px;border:1px solid var(--line)}
+.pill.on{background:var(--acc);color:var(--on);border-color:var(--acc)}
+.cats{display:flex;gap:18px;padding:2px 26px 12px;overflow-x:auto;scrollbar-width:none;font-size:16px;color:var(--mut)}
+.cats::-webkit-scrollbar{display:none}
+.cats button{flex:none;padding-bottom:4px;border-bottom:2px solid transparent}
+.cats .on{color:var(--acc);font-weight:600;border-color:var(--acc)}
+.cnt{padding:0 26px 10px;font-size:14px;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:0 26px}
+.cell{position:relative;background:var(--tile);border-radius:18px;height:150px;display:flex;flex-direction:column;align-items:center;padding:10px 6px 10px}
+.cell .art{flex:1;display:flex;align-items:center;justify-content:center;width:100%}
+.cell .art svg{max-height:96px;max-width:96px}
+.cell .nm{font-size:13px;text-align:center}
+.drop{position:absolute;top:9px;right:10px}
+.fab{position:absolute;right:26px;bottom:104px;background:var(--acc);color:var(--on);font-weight:600;padding:14px 20px;border-radius:999px;box-shadow:0 8px 20px #5F730040}
+.card{display:flex;gap:14px;align-items:center;margin:0 26px 12px;padding:14px;border-radius:18px;background:var(--tile)}
+.card .ar{width:66px;display:flex;justify-content:center;flex:none}
+.card .ar svg{max-height:70px;max-width:66px}
+.card .tx{flex:1;min-width:0}.card .tx b{font-weight:600;display:block}
+.sub{font-size:14px;color:var(--mut)}
+.lnk{font-size:14px;color:var(--acc);font-weight:600;margin-top:4px;display:inline-block}
+.add{margin:0 26px 12px;padding:14px;border-radius:16px;border:1.5px dashed var(--acc);color:var(--acc);font-weight:600;text-align:center;width:calc(100% - 52px)}
+.seg{display:flex;gap:7px;padding:0 26px 12px}.seg button{flex:1;padding:9px;border-radius:999px;border:1px solid var(--line);font-size:14px}
+.seg .on{background:var(--acc);color:var(--on);border-color:var(--acc)}
+.sm{font-size:13px;padding:6px 11px;border-radius:999px;font-weight:600;border:1px solid var(--line)}
+.sm.p{background:var(--acc);color:var(--on);border-color:var(--acc)}
+.acts{display:flex;gap:7px;margin-top:8px;flex-wrap:wrap}
+.mc{margin:0 26px 14px;padding:16px;border-radius:18px;background:var(--tile);border:1px solid var(--line)}
+.mc .k{font:400 13px 'JetBrains Mono',monospace;color:var(--acc)}
+.mc .fit{display:flex;align-items:center;gap:12px;margin:10px 0 12px}
+.mini{display:flex;align-items:flex-end;gap:3px;min-width:0}.mini svg{height:auto;max-height:48px}
+.row{display:flex;align-items:center;gap:12px;margin:0 26px;padding:12px 0;border-bottom:1px solid var(--line)}
+.row .ar{width:52px;display:flex;justify-content:center}.row .ar svg{max-height:44px;max-width:52px}
+.row .tx{flex:1}.row .tx b{font-weight:600}
+.done{padding:30px 26px;text-align:center;color:var(--mut)}
+.og{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:0 26px}
+.oc{min-width:0;background:var(--tile);border-radius:18px;height:200px;padding:14px;display:flex;flex-direction:column;text-align:left}
+.oc .mini{flex:1;align-items:center;justify-content:center}.oc .mini svg{max-height:70px}
+.oc b{font-weight:600}
+.tz{display:flex;align-items:center;gap:12px;padding:0 26px 6px}
+.stage{display:flex;gap:12px;padding:0 20px 0 26px;height:520px}
+.doll{position:relative;flex:1;height:100%}
+.doll .base,.doll .lay{position:absolute;left:50%;transform:translateX(-50%)}
+.doll .base{top:0}
+.photo{width:170px;height:500px;border-radius:84px 84px 24px 24px;background:linear-gradient(#D5C8B2,#BFAE93);display:flex;align-items:flex-start;justify-content:center;padding-top:30px;font:400 12px 'JetBrains Mono',monospace;color:var(--ink)}
+.rail{display:flex;flex-direction:column;gap:10px;padding-top:24px}
+.rl{width:72px;height:72px;border-radius:16px;background:var(--tile);display:flex;align-items:center;justify-content:center;position:relative}
+.rl svg{max-width:52px;max-height:52px}
+.rl small{position:absolute;bottom:-1px;font-size:10px;color:var(--mut)}
+.wx{margin:10px 26px 0;padding:12px 16px;border-radius:16px;border:1px solid var(--line);font-size:15px}
+.wx b{color:var(--wire);font-weight:600}
+.btns{display:flex;gap:10px;padding:12px 26px 0}.btns button{flex:1;padding:14px;border-radius:999px;font-weight:600;border:1px solid var(--line)}
+.btns .p{background:var(--acc);color:var(--on);border-color:var(--acc)}
+.pl{display:flex;align-items:center;gap:14px;margin:0 18px;padding:12px 8px;border-bottom:1px solid var(--line);border-radius:14px}
+.pl.on{background:var(--tile);border-color:transparent}
+.dt{width:52px;height:52px;border-radius:14px;border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none}
+.dt i{font-style:normal;font-size:11px;font-weight:600}.dt s{text-decoration:none;font-size:21px;font-weight:600;line-height:1}
+.pl.on .dt{background:var(--acc);color:var(--on);border-color:var(--acc)}
+.pl .mini{flex:1;align-items:center}.pl .mini svg{max-height:46px}
+.pl .f{text-align:right;font-size:14px}.pl .f b{color:var(--wire);font-weight:600}
+.pl .warn{color:var(--wire);font-weight:600;font-size:13px}
+.tb{flex:none;display:flex;justify-content:space-around;padding:12px 10px 40px;border-top:1px solid var(--line);font-size:15px;color:var(--mut)}
+.tb button{padding:8px 10px}.tb .on{color:var(--acc);font-weight:600}
+.toast{position:absolute;left:50%;bottom:110px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:var(--on);padding:10px 16px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .9s,transform .9s;pointer-events:none;white-space:nowrap}
+.toast.on{opacity:1;transform:translateX(-50%)}
+.note{font:400 12px 'JetBrains Mono',monospace;color:var(--mut);padding:8px 26px 0}
+html.full .sb{display:none}html.full .hd{padding-top:14px}html.full .tb{padding-bottom:10px}html.full .fab{bottom:76px}html.full .toast{bottom:80px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="sb"><span id="clock">9:41</span><i>●●● 5G ▮</i></div>
+<div class="hd"><b id="title">// closet</b><span>sample pieces</span></div>
+<main id="main"></main>
+<nav class="tb" id="tabs"></nav>
+<div class="toast" id="toast"></div>
+<script>
+{
+if (/[?&]full/.test(location.search)) document.documentElement.classList.add('full');
+/* ---------- drawn sample pieces (stand-ins for cut-out photos) ---------- */
+const S = {
+  top: (c, w) => `<svg viewBox="0 0 110 90" width="${w}"><path d="M30 6 L45 2 Q55 10 65 2 L80 6 L106 30 L94 44 L84 36 L84 88 L26 88 L26 36 L16 44 L4 30 Z" fill="${c}" stroke="#262D1433"/><path d="M45 2 Q55 14 65 2" fill="none" stroke="#262D1444"/></svg>`,
+  pants: (c, w) => `<svg viewBox="0 0 80 150" width="${w}"><path d="M8 2 L72 2 L78 148 L50 148 L40 40 L30 148 L2 148 Z" fill="${c}" stroke="#262D1433"/></svg>`,
+  coat: (c, w) => `<svg viewBox="0 0 120 170" width="${w}"><path d="M34 4 L60 20 L86 4 L112 40 L104 120 L92 118 L90 168 L30 168 L28 118 L16 120 L8 40 Z" fill="${c}" stroke="#262D1433"/><path d="M60 20 L60 168" stroke="#262D1455"/><circle cx="66" cy="70" r="2.5" fill="#262D1466"/><circle cx="66" cy="100" r="2.5" fill="#262D1466"/></svg>`,
+  shoes: (c, w) => `<svg viewBox="0 0 90 30" width="${w}"><path d="M2 20 Q4 8 18 8 L30 10 Q38 22 42 24 L42 28 L2 28Z" fill="${c}"/><path d="M48 20 Q50 8 64 8 L76 10 Q84 22 88 24 L88 28 L48 28Z" fill="${c}"/></svg>`,
+  skirt: (c, w) => `<svg viewBox="0 0 90 80" width="${w}"><path d="M22 2 L68 2 L88 78 L2 78Z" fill="${c}" stroke="#262D1433"/></svg>`,
+  dress: (c, w) => `<svg viewBox="0 0 90 170" width="${w}"><path d="M30 2 L60 2 L64 40 L88 168 L2 168 L26 40 Z" fill="${c}" stroke="#262D1433"/></svg>`,
+  bag: (c, w) => `<svg viewBox="0 0 90 80" width="${w}"><path d="M28 24 Q28 4 45 4 Q62 4 62 24" fill="none" stroke="${c}" stroke-width="5"/><rect x="8" y="24" width="74" height="54" rx="10" fill="${c}"/></svg>`
+};
+const CATS = { top: 'tops', pants: 'bottoms', skirt: 'bottoms', coat: 'outer', dress: 'dresses', shoes: 'shoes', bag: 'bags' };
+const P = [ // id, name, shape, colour, section
+  ['knit', 'cream knit', 'top', '#EDE3CF', 'closet'], ['trou', 'olive trousers', 'pants', '#5F7300', 'closet'], ['camel', 'camel coat', 'coat', '#C49A6C', 'closet'],
+  ['loaf', 'loafers', 'shoes', '#7A4E2D', 'closet'], ['berry', 'berry skirt', 'skirt', '#C2185B', 'closet'], ['shirt', 'sand shirt', 'top', '#D9C9A8', 'closet'],
+  ['slip', 'slip dress', 'dress', '#B79CC2', 'closet'], ['boots', 'boots', 'shoes', '#5B3A22', 'closet'], ['tote', 'canvas tote', 'bag', '#CDBB98', 'closet'],
+  ['denim', 'wide jeans', 'pants', '#8DA3BF', 'out'], ['trench', 'trench', 'coat', '#B8A07A', 'out'], ['stripe', 'striped tee', 'top', '#A9B8C9', 'out'], ['mini', 'black-cherry mini', 'skirt', '#7B2A3B', 'out'], ['cardi', 'cropped cardigan', 'top', '#E3C9A0', 'out'], ['tee', 'band tee', 'top', '#6B7F99', 'archive'],
+  ['scarf', "grandma's scarf", 'skirt', '#C9A8B8', 'archive']
+].map(([id, n, s, c, sec]) => ({ id, n, s, c, sec, cat: CATS[s] }));
+const BY = Object.fromEntries(P.map(p => [p.id, p]));
+const WISH = [['Wool wrap coat', 'COS', '$290', 'coat', '#9C7A5B'], ['Silk slip skirt', 'Reformation', '$148', 'skirt', '#B8A07A'], ['Leather loafers', 'Sézane', '$220', 'shoes', '#4A2E1C'], ['Mohair cardigan', '& Other Stories', '$129', 'top', '#D8B8C8']];
+const OUT = { denim: ['sell', 'Depop draft · $40 · 27'], trench: ['sell', 'Depop draft · $85 · size S'], stripe: ['donate', 'to donate'], mini: ['donate', 'to donate'], cardi: ['gift', 'to gift'] };
+const ARCH = { tee: 'keeping', scarf: 'sentimental' };
+const FITS = [{ n: 'Office, cold', p: ['camel', 'knit', 'trou', 'loaf'] }, { n: 'Studio day', p: ['shirt', 'trou', 'boots'] }, { n: 'Dinner', p: ['knit', 'berry', 'boots'] }, { n: 'Gallery night', p: ['slip', 'camel', 'loaf'] }];
+/* the demo's week starts today; feels-like values are samples */
+const FEELS = [46, 51, 49, 53, 55, 52, 50], PLAN = [0, 1, 2, null, 3, null, 1];
+const st = { tab: 'closet', sec: 'my closet', cat: 'all', out: 'sell', wash: ['loaf'], asked: true, mode: 'wire', wear: { coat: 'camel', top: 'knit', bottom: 'trou', shoes: 'loaf' } };
+const $ = q => document.querySelector(q), main = $('#main');
+const svg = (p, w) => S[p.s](p.c, w);
+const drop = '<svg class="drop" width="16" height="16" viewBox="0 0 16 16" aria-label="in the wash"><path d="M8 1 C8 1 3 7 3 10 a5 5 0 0 0 10 0 C13 7 8 1 8 1Z" fill="#E62CC0"/></svg>';
+const toast = t => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('on'), 1800); };
+const today = new Date(), day = k => { const d = new Date(today); d.setDate(d.getDate() + k); return d; };
+$('#clock').textContent = today.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/ ?[AP]M/, '');
+
+/* ---------- the wireframe doll (the site's magenta wireframe) ---------- */
+function doll(w = 170, h = 500, col = '#E62CC0') {
+  const R = [[0, 8], [14, 10], [18, 30], [14, 48], [9, 56], [10, 64], [34, 72], [44, 84], [46, 110], [54, 160], [60, 200], [52, 204], [44, 170], [38, 128], [36, 150], [34, 190], [40, 214], [36, 250], [30, 300], [26, 350], [22, 392], [26, 404], [10, 406], [8, 392], [8, 350], [6, 300], [4, 240], [0, 236]];
+  const cx = w / 2, X = x => cx + x * w / 150, Y = y => y * h / 420;
+  const d = 'M' + R.map(([x, y]) => X(x).toFixed(1) + ',' + Y(y).toFixed(1)).concat(R.slice().reverse().map(([x, y]) => (cx - x * w / 150).toFixed(1) + ',' + Y(y).toFixed(1))).join(' L') + 'Z';
+  let r = `<ellipse cx="${cx}" cy="${Y(30)}" rx="${17 * w / 150}" ry="${22 * h / 420}" fill="none" stroke="${col}"/>`;
+  for (const [y, hw] of [[80, 40], [100, 44], [120, 40], [140, 36], [165, 34], [190, 36], [215, 40], [250, 36], [290, 30], [330, 26], [370, 22]]) {
+    const rx = hw * w / 150;
+    r += y < 215 ? `<ellipse cx="${cx}" cy="${Y(y)}" rx="${rx}" ry="${rx * .22}" fill="none" stroke="${col}" stroke-width=".8" opacity=".75"/>`
+      : [-1, 1].map(s => `<ellipse cx="${cx + s * rx * .5}" cy="${Y(y)}" rx="${rx * .48}" ry="${rx * .14}" fill="none" stroke="${col}" stroke-width=".8" opacity=".75"/>`).join('');
+  }
+  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-label="Wireframe figure"><path d="${d}" fill="none" stroke="${col}" stroke-width="1.4"/>${r}<path d="M${cx},${Y(60)} L${cx},${Y(236)}" stroke="${col}" stroke-width=".7" opacity=".5"/></svg>`;
+}
+const SLOT = { coat: ['coat'], top: ['top', 'dress'], bottom: ['pants', 'skirt'], shoes: ['shoes'] };
+const inCloset = slot => P.filter(p => p.sec === 'closet' && SLOT[slot].includes(p.s));
+
+/* ---------- screens ---------- */
+const V = {
+  closet() {
+    const secs = ['my closet', 'wishlist', 'on its way out', 'wash list', 'archive'];
+    let h = `<div class="pills" role="tablist">${secs.map(s => `<button class="pill${s === st.sec ? ' on' : ''}" data-sec="${s}">${s}</button>`).join('')}</div>`;
+    if (st.sec === 'my closet') {
+      const cats = ['all', 'tops', 'bottoms', 'outer', 'dresses', 'shoes', 'bags'], list = P.filter(p => p.sec === 'closet' && (st.cat === 'all' || p.cat === st.cat));
+      h += `<div class="cats">${cats.map(c => `<button class="${c === st.cat ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('')}</div>
+        <p class="cnt">${list.length} pieces · ${st.wash.length} in the wash</p><div class="grid">${list.map(p => `<div class="cell">${st.wash.includes(p.id) ? drop : ''}<div class="art">${svg(p, 92)}</div><div class="nm">${p.n}</div></div>`).join('')}</div>
+        <button class="fab" data-toast="In the app this opens your camera roll; the background is cut out for you">+ add photos</button>`;
+    } else if (st.sec === 'wishlist') {
+      h += `<button class="add" data-toast="Paste a product link: the app reads its name, photo and price">+ paste a link or share from a shop app</button>` +
+        WISH.map(([n, s, pr, sh, c]) => `<div class="card"><div class="ar">${S[sh](c, 60)}</div><div class="tx"><b>${n}</b><span class="sub">${s} · ${pr}</span><br><button class="lnk" data-toast="Opens the shop">open in shop ↗</button></div></div>`).join('');
+    } else if (st.sec === 'on its way out') {
+      const kinds = ['sell', 'donate', 'gift'], list = P.filter(p => p.sec === 'out' && (OUT[p.id] || ['donate'])[0] === st.out);
+      h += `<div class="seg">${kinds.map(k => `<button class="${k === st.out ? 'on' : ''}" data-out="${k}">${k} · ${P.filter(p => p.sec === 'out' && (OUT[p.id] || ['donate'])[0] === k).length}</button>`).join('')}</div>` +
+        (list.length ? list.map(p => `<div class="card"><div class="ar">${svg(p, 56)}</div><div class="tx"><b>${p.n}</b><span class="sub">${(OUT[p.id] || ['', 'to donate'])[1]}</span>${st.out === 'sell' ? `<div class="acts"><button class="sm p" data-toast="Listing copied: title, description, size, price">copy listing</button><button class="sm" data-toast="Opens Depop">open Depop ↗</button></div>` : ''}<div class="acts"><button class="sm" data-back="${p.id}">keep it</button></div></div></div>`).join('') : `<p class="done">Nothing to ${st.out} yet.</p>`);
+    } else if (st.sec === 'wash list') {
+      const fit = FITS[0];
+      h += (st.asked ? `<div class="mc"><span class="k">// this morning · did you wear it?</span><div class="fit"><div class="mini">${fit.p.map(id => svg(BY[id], 34)).join('')}</div><div><b>${fit.n}</b><br><span class="sub">yesterday · planned</span></div></div>
+        <div class="acts"><button class="sm p" data-wore="1">✓ Wore it</button><button class="sm" data-wore="2">Wore something else</button><button class="sm" data-wore="0">Didn't</button></div></div>` : '') +
+        `<p class="cnt" style="display:flex;justify-content:space-between"><span>in the wash · ${st.wash.length}</span>${st.wash.length ? '<button class="lnk" data-clean="all">all clean ✓</button>' : ''}</p>` +
+        (st.wash.length ? st.wash.map(id => `<div class="row"><div class="ar">${svg(BY[id], 44)}</div><div class="tx"><b>${BY[id].n}</b><br><span class="sub">worn this week</span></div><button class="sm" data-clean="${id}">washed ✓</button></div>`).join('') : '<p class="done">Everything is clean.</p>');
+    } else {
+      h += `<div class="og">${P.filter(p => p.sec === 'archive').map(p => `<div class="oc"><div class="mini">${svg(p, 70)}</div><b>${p.n}</b><span class="sub">${ARCH[p.id]}</span></div>`).join('')}</div>`;
+    }
+    return h;
+  },
+  'try on'() {
+    const lay = (slot, top, w) => { const p = BY[st.wear[slot]]; return p ? `<div class="lay" style="top:${top}px">${svg(p, w)}</div>` : ''; };
+    const wearW = { coat: 136, top: 96, bottom: p => BY[st.wear.bottom].s === 'skirt' ? 104 : 70, shoes: 82 };
+    const isDress = BY[st.wear.top].s === 'dress';
+    const body = st.mode === 'wire' ? doll() : '<div class="photo">your photo</div>';
+    return `<div class="tz"><div class="seg" style="padding:0;width:170px">${['wire', 'photo'].map(m => `<button class="${m === st.mode ? 'on' : ''}" data-mode="${m}">${m}</button>`).join('')}</div><span class="mono" style="font-size:12px;color:var(--mut)">tap a layer to swap</span></div>
+      <div class="stage"><div class="doll"><div class="base">${body}</div>${isDress ? '' : lay('bottom', 252, wearW.bottom())}${lay('top', 92, isDress ? 120 : wearW.top)}${st.wear.coat ? lay('coat', 82, wearW.coat) : ''}${lay('shoes', 470, wearW.shoes)}</div>
+      <div class="rail">${['coat', 'top', 'bottom', 'shoes'].map(sl => `<button class="rl" data-swap="${sl}" aria-label="Swap ${sl}">${st.wear[sl] ? svg(BY[st.wear[sl]], 52) : '<span class="sub">none</span>'}<small>${sl}</small></button>`).join('')}</div></div>
+      <div class="wx"><b>feels ${FEELS[0]}°</b> tonight · ${st.wear.coat ? 'coat on ✓' : 'add a coat'} · dry</div>
+      <div class="btns"><button class="p" data-toast="Saved to your outfits">Save outfit</button><button data-toast="Pick a day in plan">Plan for…</button></div>`;
+  },
+  outfits() {
+    return `<div class="og">${FITS.map((f, i) => `<button class="oc" data-fit="${i}"><div class="mini">${f.p.map(id => svg(BY[id], 42)).join('')}</div><b>${f.n}</b><span class="sub">${f.p.length} pieces · tap to try on</span></button>`).join('')}</div>`;
+  },
+  plan() {
+    return PLAN.map((k, i) => { const d = day(i), f = k == null ? null : FITS[k], cold = f && FEELS[i] < 50 && !f.p.some(id => BY[id].s === 'coat');
+      return `<div class="pl${i ? '' : ' on'}"><div class="dt"><i>${d.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase()}</i><s>${d.getDate()}</s></div>
+        <div class="mini">${f ? f.p.map(id => svg(BY[id], 28)).join('') : '<span class="sub">+ plan an outfit</span>'}</div>
+        <div class="f">${f ? `<span style="font-weight:600">${f.n}</span><br>` : ''}<b>${FEELS[i]}°</b> <span class="sub">feels</span>${cold ? '<br><span class="warn">add a layer</span>' : ''}</div></div>`; }).join('') + '<p class="note">// feels-like from your home and work forecast</p>';
+  }
+};
+function draw() {
+  $('#title').textContent = '// ' + (st.tab === 'closet' ? (st.sec === 'my closet' ? 'closet' : st.sec) : st.tab === 'plan' ? 'plan · this week' : st.tab);
+  main.innerHTML = V[st.tab]();
+  $('#tabs').innerHTML = ['closet', 'try on', 'outfits', 'plan'].map(t => `<button class="${t === st.tab ? 'on' : ''}" data-tab="${t}">${t}</button>`).join('');
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.tab) { st.tab = d.tab; main.scrollTop = 0; }
+  else if (d.sec) { st.sec = d.sec; st.cat = 'all'; }
+  else if (d.cat) st.cat = d.cat;
+  else if (d.out) st.out = d.out;
+  else if (d.mode) st.mode = d.mode;
+  else if (d.back) { BY[d.back].sec = 'closet'; toast(BY[d.back].n + ' is back in your closet'); }
+  else if (d.wore) { st.asked = false; if (d.wore === '1') { FITS[0].p.forEach(id => st.wash.includes(id) || st.wash.push(id)); toast('Moved to the wash list'); } else toast(d.wore === '2' ? 'Pick what you wore in try on' : 'Nothing added'); }
+  else if (d.clean) { st.wash = d.clean === 'all' ? [] : st.wash.filter(x => x !== d.clean); }
+  else if (d.swap) { const opts = inCloset(d.swap), ids = opts.map(p => p.id); if (d.swap === 'coat') ids.push(null); const i = ids.indexOf(st.wear[d.swap]); st.wear[d.swap] = ids[(i + 1) % ids.length]; }
+  else if (d.fit) { const f = FITS[+d.fit]; st.wear = { coat: null, top: null, bottom: null, shoes: null }; f.p.forEach(id => { const s = BY[id].s; st.wear[s === 'coat' ? 'coat' : ['top', 'dress'].includes(s) ? 'top' : ['pants', 'skirt'].includes(s) ? 'bottom' : s === 'shoes' ? 'shoes' : 'x'] = id; }); st.wear.top = st.wear.top || 'knit'; st.wear.bottom = st.wear.bottom || 'trou'; st.wear.shoes = st.wear.shoes || 'loaf'; st.tab = 'try on'; }
+  if (d.toast) { toast(d.toast); return; }
+  draw();
+});
+draw();
+}
+</script>
+</body>
+</html>
