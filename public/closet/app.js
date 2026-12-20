@@ -17,9 +17,14 @@ const post = (p, json) => api(p, { method: 'POST', json });
 const CATS = ['tops', 'bottoms', 'outer', 'dresses', 'shoes', 'bags', 'accessories'];
 const SECS = [['closet', 'my closet'], ['wish', 'wishlist'], ['out', 'on its way out'], ['wash', 'wash list'], ['archive', 'archive']];
 const SLOT = { outer: 'coat', tops: 'top', dresses: 'top', bottoms: 'bottom', shoes: 'shoes', bags: 'bag' };
+/* accessories (any number at once): where each starts on the figure, from its name: [top %, width %, height %, left %] */
+const ACC = [[/sunglass|glasses|eyewear|specs|shades/i, [5, 22, 5]], [/hat|cap|beanie|beret|bucket|headband|hair|clip|scrunchie/i, [0, 30, 9]], [/earring|stud|hoop|ear cuff/i, [8, 20, 5]],
+  [/scarf|bandana|shawl/i, [13, 32, 18]], [/belt/i, [41, 40, 5]], [/bracelet|watch|bangle|cuff|ring/i, [52, 12, 6, 24]], [/glove/i, [54, 16, 9, 22]], [/sock|tights|anklet/i, [78, 30, 10]]];
+const accPos = p => (ACC.find(([re]) => re.test(p.name || '')) || [0, [15, 22, 10]])[1];
+const worn = () => [...Object.values(S.wear), ...S.acc].filter(Boolean);
 const HOME = { lat: 37.79, lon: -122.42 };  // Hyde & Post, for the feels-like in plan
 
-const S = { tab: 'closet', sec: 'closet', cat: 'all', out: 'sell', mode: 'wire', wear: {}, fit: {}, fitId: null, d: null, wx: {} };
+const S = { tab: 'closet', sec: 'closet', cat: 'all', out: 'sell', mode: 'wire', wear: {}, acc: [], fit: {}, fitId: null, d: null, wx: {} };
 const P = id => S.d.pieces.find(p => p.id === id);
 const pic = (p, cls = 'ph') => p && p.photo ? `<img class="${cls}" src="/api/closet/photo/${esc(p.photo.slice(2))}" alt="${esc(p.name)}" loading="lazy" decoding="async">` : `<span class="sw" style="background:${esc(p && p.color || '#E0D3BA')}" aria-label="${esc(p ? p.name : '')}"></span>`;
 const inWash = id => S.d.wash.some(w => w.id === id);
@@ -102,16 +107,20 @@ const V = {
     return h;
   },
   'try on'() {
-    const slots = ['coat', 'top', 'bottom', 'shoes', 'bag'], pos = { coat: [14, 66, 46], top: [16, 50, 34], bottom: [42, 42, 40], shoes: [86, 34, 12], bag: [44, 24, 18] };
+    const slots = ['coat', 'top', 'bottom', 'shoes', 'bag', 'accessories'], pos = { coat: [14, 66, 46], top: [16, 50, 34], bottom: [42, 42, 40], shoes: [86, 34, 12], bag: [44, 24, 18] };
     const lay = s => { const p = P(S.wear[s]); if (!p) return ''; const [top, w, hgt] = pos[s], dress = s === 'top' && p.cat === 'dresses';
       return `<div class="lay${p.sec === 'wish' ? ' w' : ''}" data-lay="${p.id}" style="top:${top}%;width:${dress ? 56 : w}%;height:${dress ? 62 : hgt}%;${s === 'bag' ? 'left:78%;' : ''}transform:${fitT(S.fit[p.id])}">${pic(p)}</div>`; };
-    const wishes = Object.values(S.wear).map(P).filter(p => p && p.sec === 'wish'), cost = wishes.reduce((n, p) => n + (((S.d.watch || {})[p.id] || {}).price ?? (parseFloat(String(p.price || '').replace(/[^\d.]/g, '')) || 0)), 0);
+    const accLay = id => { const p = P(id); if (!p) return ''; const [top, w, hgt, left] = accPos(p);
+      return `<div class="lay acc${p.sec === 'wish' ? ' w' : ''}" data-lay="${p.id}" style="top:${top}%;width:${w}%;height:${hgt}%;${left != null ? `left:${left}%;` : ''}transform:${fitT(S.fit[p.id])}">${pic(p)}</div>`; };
+    const wishes = worn().map(P).filter(p => p && p.sec === 'wish'), cost = wishes.reduce((n, p) => n + (((S.d.watch || {})[p.id] || {}).price ?? (parseFloat(String(p.price || '').replace(/[^\d.]/g, '')) || 0)), 0);
     const body = S.mode === 'photo' && S.d.me ? `<img src="/api/closet/photo/${esc(S.d.me.slice(2))}" alt="your photo">` : doll();
     const order = ['bottom', 'shoes', 'top', 'coat', 'bag'];
     const feels = S.wx[dayStr(0)];
     return `<div class="tz"><div class="seg" style="padding:0;width:180px">${['wire', 'photo'].map(m => `<button class="${m === S.mode ? 'on' : ''}" data-mode="${m}">${m}</button>`).join('')}</div><span class="sub">tap the rail to swap</span></div>
-      <div class="stage"><div class="doll" id="doll"><div class="base">${body}</div>${order.map(lay).join('')}</div>
-      <div class="rail">${slots.map(s => { const p = S.wear[s] && P(S.wear[s]); return `<button class="rl${p && p.sec === 'wish' ? ' w' : ''}" data-slot="${s}" aria-label="Choose ${s}">${p ? pic(p) : '<span class="sub">+</span>'}${p && p.sec === 'wish' ? '<i class="wt">wish</i>' : ''}<small>${s}</small></button>`; }).join('')}</div></div>
+      <div class="stage"><div class="doll" id="doll"><div class="base">${body}</div>${order.map(lay).join('')}${S.acc.map(accLay).join('')}</div>
+      <div class="rail">${slots.map(s => { if (s === 'accessories') { const a = S.acc.map(P).filter(Boolean), w = a.some(p => p.sec === 'wish');
+          return `<button class="rl${w ? ' w' : ''}" data-slot="accessories" aria-label="Choose accessories">${a.length ? pic(a[0]) : '<span class="sub">+</span>'}${a.length > 1 ? `<i class="ac">+${a.length - 1}</i>` : ''}${w ? '<i class="wt">wish</i>' : ''}<small>accessories</small></button>`; }
+        const p = S.wear[s] && P(S.wear[s]); return `<button class="rl${p && p.sec === 'wish' ? ' w' : ''}" data-slot="${s}" aria-label="Choose ${s}">${p ? pic(p) : '<span class="sub">+</span>'}${p && p.sec === 'wish' ? '<i class="wt">wish</i>' : ''}<small>${s}</small></button>`; }).join('')}</div></div>
       <div class="lg">${wishes.length ? `<span><i></i>from your wishlist${cost ? ' · ' + money(cost) + ' to make this look' : ''}</span>` : '<span>drag to move · pinch to size · twist to turn</span>'}${Object.keys(S.fit).length ? '<button class="lnk" data-refit>reset fit</button>' : ''}</div>
       ${feels != null ? `<div class="wx"><b>feels ${feels}°</b> at its coldest today · ${S.wear.coat ? 'coat on ✓' : feels < 52 ? 'add a coat' : 'no coat needed'}</div>` : ''}
       <div class="btns"><button class="p" data-save>Save outfit</button><button data-planfit>Plan for…</button></div>`;
@@ -417,11 +426,15 @@ document.addEventListener('click', async e => {
     return chooser('what did you wear?', S.d.pieces.filter(p => p.sec === 'closet'), true, async ids => { await post('wore', { day: y, outfit: o ? o.id : null, how: 'other', pieces: ids }); await load(); draw(); toast('On the wash list'); });
   }
   if (d.slot) {
+    if (d.slot === 'accessories') {
+      const list = S.d.pieces.filter(p => (p.sec === 'closet' || p.sec === 'wish') && p.cat === 'accessories').sort((a, b) => (a.sec === 'wish') - (b.sec === 'wish'));
+      return chooser('choose accessories', list, true, ids => { for (const id of S.acc) if (!ids.includes(id)) delete S.fit[id]; S.acc = ids; draw(); }, S.acc);
+    }
     const s = d.slot, list = S.d.pieces.filter(p => (p.sec === 'closet' || p.sec === 'wish') && SLOT[p.cat] === s).sort((a, b) => (a.sec === 'wish') - (b.sec === 'wish'));
     return chooser('choose ' + s, list, false, id => { const old = S.wear[s]; if (old && old !== id) delete S.fit[old]; if (id) S.wear[s] = id; else delete S.wear[s]; draw(); });
   }
   if ('save' in d) {
-    const ids = Object.values(S.wear).filter(Boolean); if (!ids.length) return toast('Add a piece first');
+    const ids = worn(); if (!ids.length) return toast('Add a piece first');
     const cur = S.fitId && S.d.outfits.find(o => o.id === S.fitId), fit = Object.fromEntries(ids.filter(id => S.fit[id]).map(id => [id, S.fit[id]]));
     sheet(`<h2>// save outfit</h2><label class="fld"><span>name</span><input id="oname" placeholder="Office, cold" value="${esc(cur ? cur.name : '')}"></label>
       ${cur ? '<button class="big p" id="oupd">Save changes to this outfit</button><button class="big" id="osave">Save as a new outfit</button>' : '<button class="big p" id="osave">Save</button>'}`);
@@ -436,7 +449,7 @@ document.addEventListener('click', async e => {
     const o = S.d.outfits.find(x => x.id === d.fit);
     sheet(`<h2>// ${esc(o.name)}</h2><div class="pick">${o.pieces.map(id => P(id) ? `<button disabled>${pic(P(id))}<span>${esc(P(id).name)}</span></button>` : '').join('')}</div>
       <button class="big p" id="otry">Try it on</button><button class="big" id="odel">Delete outfit</button>`);
-    $('#otry').onclick = () => { S.wear = {}; S.fit = { ...(o.fit || {}) }; S.fitId = o.id; o.pieces.forEach(id => { const p = P(id); if (p && SLOT[p.cat]) S.wear[SLOT[p.cat]] = id; }); close(); S.tab = 'try on'; draw(); };
+    $('#otry').onclick = () => { S.wear = {}; S.acc = []; S.fit = { ...(o.fit || {}) }; S.fitId = o.id; o.pieces.forEach(id => { const p = P(id); if (p && SLOT[p.cat]) S.wear[SLOT[p.cat]] = id; else if (p && p.cat === 'accessories') S.acc.push(id); }); close(); S.tab = 'try on'; draw(); };
     $('#odel').onclick = async () => { await api('outfit/' + o.id, { method: 'DELETE' }); await load(); close(); draw(); };
     return;
   }
