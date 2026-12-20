@@ -231,7 +231,9 @@ function pieceSheet(p, sec) {
     ${s === 'wish' ? `<label class="fld"><span>shop link</span><input id="url" type="url" inputmode="url" placeholder="https://" value="${esc(draft.url || '')}"></label><button class="sm" id="readlink" type="button">read the link</button><p class="err" id="lerr"></p>` : ''}
     <div class="acts" style="margin:0 0 12px"><label class="sm p" style="display:inline-flex;align-items:center">${draft.photo || draft._blob ? 'change photo' : '+ photo'}<input id="file" type="file" accept="image/*" hidden></label><button class="sm" id="paste" type="button">paste a cut-out</button>${s !== 'wish' ? '<button class="sm" id="desc" type="button">describe it</button>' : ''}</div>
     <div id="descp" hidden><label class="fld"><span>what is it?</span><textarea id="dtext" placeholder="black wool midi skirt, A-line, side slit, small gold button at the waist"></textarea></label>
-      <button class="sm p" id="dgo" type="button">make pictures</button><div class="opts" id="dopts"></div><p class="sub" id="dmsg" style="margin:-4px 0 12px"></p></div>
+      <button class="sm p" id="dgo" type="button">make pictures</button>
+      <div id="dweb" hidden><p class="k" style="margin:14px 0 0">// from the web</p><div class="opts web" id="drefs"></div></div>
+      <p class="k" id="ddrawn" hidden style="margin:14px 0 0">// drawn</p><div class="opts" id="dopts"></div><p class="sub" id="dmsg" style="margin:-4px 0 12px"></p></div>
     <p class="sub" id="liftnote" style="margin:-4px 0 12px">For a clean cut-out: in Photos, touch and hold the piece until it lifts, tap Copy, then come back and tap paste a cut-out.</p>
     <label class="fld"><span>name</span><input id="name" value="${esc(draft.name || '')}" placeholder="cream knit"></label>
     <div class="two"><label class="fld"><span>category</span><select id="cat">${CATS.map(c => `<option${c === draft.cat ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
@@ -302,17 +304,34 @@ async function savePiece() {
 async function describe() {
   const text = $('#dtext').value.trim(); if (!text) { $('#dmsg').textContent = 'Write what the piece is first.'; return; }
   const styles = ['sketch', 'wireframe', 'render'];
-  $('#dgo').disabled = true; $('#dmsg').textContent = 'Drawing… about 10 seconds.';
+  $('#dgo').disabled = true; $('#dmsg').textContent = 'Looking and drawing… about 15 seconds.'; $('#ddrawn').hidden = false;
+  const pick = (b, key, html) => { document.querySelectorAll('#dopts .op, #drefs .op').forEach(x => x.classList.toggle('on', x === b)); draft.photo = key; delete draft._blob; draft._img = null;
+    $('#prev').innerHTML = html; if (!$('#name').value) $('#name').value = text.split(',')[0].slice(0, 60); };
+  // photos from the web, if the search key is set: tap one to cut it out and use it
+  const web = post('refs', { text }).then(r => {
+    if (!r.items || !r.items.length) { $('#dweb').hidden = !(r.error && r.error !== 'nokey'); if (r.error && r.error !== 'nokey') $('#drefs').innerHTML = '<p class="sub">Web search didn’t answer.</p>'; return; }
+    $('#dweb').hidden = false;
+    $('#drefs').innerHTML = r.items.map((it, i) => `<button class="op" type="button" data-ref="${i}"><span class="bx"><img class="ph" src="${esc(it.thumb)}" alt="${esc(it.title || '')}" referrerpolicy="no-referrer" loading="lazy"></span>${esc((it.site || '').replace(/^www\./, '').slice(0, 18))}</button>`).join('');
+    $('#drefs').querySelectorAll('[data-ref]').forEach(b => b.onclick = async () => {
+      const it = r.items[+b.dataset.ref]; if (b.dataset.key) return pick(b, b.dataset.key, b.querySelector('.bx').innerHTML);
+      b.querySelector('.bx').innerHTML = '<span class="spin"></span>';
+      try { let c; try { c = await post('cutout', { url: it.src }); } catch (e) { c = await post('cutout', { url: it.thumb }); }
+        await ensureCut(c.key, c); draft._gen.push(c.key); b.dataset.key = c.key;
+        b.querySelector('.bx').innerHTML = `<img class="ph" src="/api/closet/photo/${esc(c.key.slice(2))}?v=${Date.now()}" alt="${esc(it.title || '')}">`; pick(b, c.key, b.querySelector('.bx').innerHTML);
+      } catch (e) { b.querySelector('.bx').innerHTML = '<span class="sub">couldn’t use it</span>'; }
+    });
+  }).catch(() => {});
+  let spec = text; try { spec = (await post('spell', { text })).spec || text; } catch (e) {}
   $('#dopts').innerHTML = styles.map(st => `<button class="op" type="button" data-st="${st}" disabled><span class="bx"><span class="spin"></span></span>${st}</button>`).join('');
   draft._gen = draft._gen || []; const why = [];
   await Promise.all(styles.map(async st => {
     const b = $(`#dopts [data-st="${st}"]`);
-    try { const r = await post('describe', { text, style: st }); await ensureCut(r.key, r); draft._gen.push(r.key);
+    try { const r = await post('describe', { text, spec, style: st }); await ensureCut(r.key, r); draft._gen.push(r.key);
       b.dataset.key = r.key; b.disabled = false; b.querySelector('.bx').innerHTML = `<img class="ph" src="/api/closet/photo/${esc(r.key.slice(2))}?v=${Date.now()}" alt="${st} of ${esc(text)}">`;
-      b.onclick = () => { $('#dopts').querySelectorAll('.op').forEach(x => x.classList.toggle('on', x === b)); draft.photo = r.key; delete draft._blob; draft._img = null;
-        $('#prev').innerHTML = b.querySelector('.bx').innerHTML; if (!$('#name').value) $('#name').value = text.split(',')[0].slice(0, 60); };
+      b.onclick = () => pick(b, r.key, b.querySelector('.bx').innerHTML);
     } catch (e) { why.push(e.status ? e.status + ' ' + (e.message || '') + (e.d && e.d.detail ? ': ' + e.d.detail : '') : String(e.message || e)); b.querySelector('.bx').innerHTML = '<span class="sub">didn’t work</span>'; }
   }));
+  await web;
   $('#dgo').disabled = false; $('#dgo').textContent = 'make new ones';
   $('#dmsg').textContent = $('#dopts [data-key]') ? 'Tap the one you want. It’s saved as a cut-out PNG.' : 'Couldn’t draw it right now. Try again in a minute.' + (why.length ? ' (' + why[0] + ')' : '');
 }

@@ -132,3 +132,5 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .rl[data-slot=accessories] small{font-size:9.5px;letter-spacing:-.01em}
 .ac{position:absolute;bottom:16px;right:4px;font:600 10px 'Hanken Grotesk',sans-serif;font-style:normal;background:var(--acc);color:var(--on);border-radius:999px;padding:1px 5px}
 .lay.acc{z-index:3}
+
+.opts.web .op{font-size:11px;color:var(--mut)}.opts.web .bx{height:110px}

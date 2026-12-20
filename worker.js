@@ -191,7 +191,7 @@ async function closet(request, env, url) {
     return J({ watch: await checkOne(env, p, false) });
   }
   if (path === 'cutout' && M === 'POST') {   // a shop picture → a cut-out PNG in R2 for this piece
-    const b = await body(), id = String(b.id || ''); let src;
+    const b = await body(), id = String(b.id || 'r' + rid(8)); let src;   // no id: a web reference picked in describe it
     try { src = new URL(String(b.url || '')); } catch (e) { return J({ error: 'url' }, 400); }
     if (src.protocol !== 'https:' || !/^[\w-]+$/.test(id)) return J({ error: 'url' }, 400);
     const r = await fetch(src.toString(), { headers: { 'user-agent': UA, accept: 'image/*' } });
@@ -200,8 +200,27 @@ async function closet(request, env, url) {
     const buf = await r.arrayBuffer(); if (buf.byteLength > 15e6) return J({ error: 'big' }, 413);
     return J(await keepCut(env, 'p/' + id, buf, type));
   }
+  if (path === 'spell' && M === 'POST') {   // spell out the cut before drawing (barrel leg, A-line…), so the drawings get the shape right
+    const text = String((await body()).text || '').trim().slice(0, 400); if (!text) return J({ error: 'text' }, 400);
+    if (!env.AI) return J({ spec: text });
+    try {
+      const r = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', { max_tokens: 160, messages: [
+        { role: 'system', content: 'You are a fashion technical designer. Rewrite the garment the user describes as a precise visual spec for an image model: the exact silhouette from top to hem (for trousers: rise, thigh, knee, ankle width and leg shape, e.g. a barrel leg curves out wide through thigh and knee and tapers in at the ankle like a horseshoe; for tops/dresses: neckline, sleeves, body, length), fit, fabric, colour or wash, and construction details. Keep every detail the user gave and never contradict it. No brand names or logos. One paragraph, under 70 words, no preamble.' },
+        { role: 'user', content: text }] });
+      const spec = String((r && (r.response || r.result && r.result.response)) || '').trim().replace(/^["']|["']$/g, '');
+      return J({ spec: spec ? text + '. ' + spec : text });
+    } catch (e) { return J({ spec: text, detail: String(e.message || e).slice(0, 160) }); }
+  }
+  if (path === 'refs' && M === 'POST') {    // reference photos from the web (Brave image search; key set as the Cloudflare secret BRAVE_KEY)
+    const text = String((await body()).text || '').trim().slice(0, 200); if (!text) return J({ error: 'text' }, 400);
+    if (!env.BRAVE_KEY) return J({ error: 'nokey', items: [] });
+    const r = await fetch('https://api.search.brave.com/res/v1/images/search?count=12&safesearch=strict&q=' + encodeURIComponent(text), { headers: { accept: 'application/json', 'X-Subscription-Token': env.BRAVE_KEY } });
+    if (!r.ok) return J({ error: 'search', detail: String(r.status), items: [] }, 502);
+    const d = await r.json();
+    return J({ items: (d.results || []).map(x => ({ thumb: x.thumbnail && x.thumbnail.src, src: x.properties && x.properties.url || x.thumbnail && x.thumbnail.src, page: x.url, title: x.title, site: x.source })).filter(x => x.thumb && /^https:/.test(x.src || '')).slice(0, 9) });
+  }
   if (path === 'describe' && M === 'POST') {  // words → a sketch, wireframe or render → a cut-out PNG
-    const b = await body(), text = String(b.text || '').trim().slice(0, 400), style = STYLES[b.style] ? b.style : 'sketch';
+    const b = await body(), text = String(b.spec || b.text || '').trim().slice(0, 900), style = STYLES[b.style] ? b.style : 'sketch';
     if (!text) return J({ error: 'text' }, 400);
     if (!env.AI) return J({ error: 'ai', detail: 'the AI binding is missing' }, 503);
     let out; try { out = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: STYLES[style](text), steps: 6 }); }
