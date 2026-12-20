@@ -198,7 +198,13 @@ async function closet(request, env, url) {
     const type = (r.headers.get('content-type') || '').split(';')[0];
     if (!r.ok || !/^image\//.test(type)) return J({ error: 'image' }, 502);
     const buf = await r.arrayBuffer(); if (buf.byteLength > 15e6) return J({ error: 'big' }, 413);
+    if (b.keep) { await env.PHOTOS.put('p/' + id, buf, { httpMetadata: { contentType: type } }); return J({ key: 'p/' + id, cut: false }); }
     return J(await keepCut(env, 'p/' + id, buf, type));
+  }
+  if (path === 'recut' && M === 'POST') {   // a picture already saved (pasted or uploaded): take its background away
+    const key = String((await body()).key || ''); if (!/^p\/[\w-]+$/.test(key)) return J({ error: 'key' }, 400);
+    const o = await env.PHOTOS.get(key); if (!o) return J({ error: 'missing' }, 404);
+    return J(await keepCut(env, key, await o.arrayBuffer(), o.httpMetadata?.contentType || 'image/jpeg'));
   }
   if (path === 'spell' && M === 'POST') {   // spell out the cut before drawing (barrel leg, A-line…), so the drawings get the shape right
     const text = String((await body()).text || '').trim().slice(0, 400); if (!text) return J({ error: 'text' }, 400);
@@ -246,7 +252,9 @@ async function readLink(raw) {
   let u; try { u = new URL(String(raw || '')); } catch (e) { return { error: 'url' }; }
   if (u.protocol !== 'https:') return { error: 'url' };
   try {
-    const r = await fetch(u.toString(), { headers: { 'user-agent': UA, accept: 'text/html' }, redirect: 'follow', cf: { cacheTtl: 0 } });
+    const r = await fetch(u.toString(), { headers: { 'user-agent': UA, accept: 'text/html,image/*' }, redirect: 'follow', cf: { cacheTtl: 0 } });
+    if (/^image\//.test(r.headers.get('content-type') || '')) return { title: '', price: '', image: u.toString(), site: '', url: '' };   // the picture's own address
+    if (!r.ok) return { error: 'blocked', status: r.status, site: u.hostname };
     const html = (await r.text()).slice(0, 600000);
     const meta = k => { const re = new RegExp(`<meta[^>]+(?:property|name|itemprop)=["']${k}["'][^>]*>`, 'i'), t = re.exec(html); if (!t) return ''; const c = /content=["']([^"']*)["']/i.exec(t[0]); return c ? c[1] : ''; };
     const dec = s => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
@@ -254,7 +262,7 @@ async function readLink(raw) {
     let price = meta('product:price:amount') || meta('og:price:amount') || meta('price');
     const cur = meta('product:price:currency') || meta('og:price:currency') || meta('priceCurrency');
     if (!price) { const ld = /"price"\s*:\s*"?([\d.,]+)"?/.exec(html); if (ld) price = ld[1]; }
-    let image = meta('og:image') || meta('twitter:image');
+    let image = meta('og:image') || meta('twitter:image') || ((/"image"\s*:\s*\[?\s*"(https:[^"]+)"/.exec(html) || [])[1] || '');
     if (image) try { image = new URL(dec(image), u).toString(); } catch (e) { image = ''; }
     const site = dec(meta('og:site_name')) || u.hostname.replace(/^www\./, '');
     return { title: dec(title).slice(0, 140), price: price ? ((cur === 'USD' || !cur ? '$' : cur + ' ') + price.replace(/\.00$/, '')) : '', image: /^https:/.test(image) ? image : '', site, url: u.toString() };

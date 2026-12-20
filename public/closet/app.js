@@ -228,13 +228,14 @@ function pieceSheet(p, sec) {
   const s = draft.sec;
   sheet(`<h2>// ${p ? 'edit piece' : s === 'wish' ? 'add to wishlist' : 'add a piece'}</h2>
     <div class="prev" id="prev">${draft.photo ? pic(draft) : draft._img ? `<img class="ph" src="${esc(draft._img)}" alt="">` : '<span class="sub">no photo yet</span>'}</div>
-    ${s === 'wish' ? `<label class="fld"><span>shop link</span><input id="url" type="url" inputmode="url" placeholder="https://" value="${esc(draft.url || '')}"></label><button class="sm" id="readlink" type="button">read the link</button><p class="err" id="lerr"></p>` : ''}
+    <label class="fld"><span>${s === 'wish' ? 'shop link' : 'link to the listing, or to the picture itself'}</span><input id="url" type="url" inputmode="url" placeholder="https://" value="${esc(draft.url || '')}"></label><button class="sm" id="readlink" type="button">use this link</button><p class="err" id="lerr"></p>
     <div class="acts" style="margin:0 0 12px"><label class="sm p" style="display:inline-flex;align-items:center">${draft.photo || draft._blob ? 'change photo' : '+ photo'}<input id="file" type="file" accept="image/*" hidden></label><button class="sm" id="paste" type="button">paste a cut-out</button>${s !== 'wish' ? '<button class="sm" id="desc" type="button">describe it</button>' : ''}</div>
     <div id="descp" hidden><label class="fld"><span>what is it?</span><textarea id="dtext" placeholder="black wool midi skirt, A-line, side slit, small gold button at the waist"></textarea></label>
       <button class="sm p" id="dgo" type="button">make pictures</button>
       <div id="dweb" hidden><p class="k" style="margin:14px 0 0">// from the web</p><div class="opts web" id="drefs"></div></div>
       <p class="k" id="ddrawn" hidden style="margin:14px 0 0">// drawn</p><div class="opts" id="dopts"></div><p class="sub" id="dmsg" style="margin:-4px 0 12px"></p></div>
-    <p class="sub" id="liftnote" style="margin:-4px 0 12px">For a clean cut-out: in Photos, touch and hold the piece until it lifts, tap Copy, then come back and tap paste a cut-out.</p>
+    <label class="chk" id="rmrow" ${draft._blob || draft._remote ? '' : 'hidden'}><input type="checkbox" id="rmbg" checked> take the background away</label>
+    <p class="sub" id="liftnote" style="margin:-4px 0 12px">From a listing: paste its link above, or in Safari touch and hold the picture, tap Copy, then tap paste a cut-out. From your Photos: touch and hold the piece until it lifts, tap Copy, then paste a cut-out.</p>
     <label class="fld"><span>name</span><input id="name" value="${esc(draft.name || '')}" placeholder="cream knit"></label>
     <div class="two"><label class="fld"><span>category</span><select id="cat">${CATS.map(c => `<option${c === draft.cat ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
     <label class="fld"><span>section</span><select id="sec">${SECS.filter(x => x[0] !== 'wash').map(([k, n]) => `<option value="${k}"${k === s ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
@@ -254,9 +255,11 @@ function pieceSheet(p, sec) {
   if ($('#readlink')) $('#readlink').onclick = async () => {
     const u = $('#url').value.trim(); $('#lerr').textContent = 'Reading…';
     try { const r = await post('link', { url: u }); if (r.error) throw new Error(r.error);
-      if (r.title && !$('#name').value) $('#name').value = r.title; if (r.site) $('#shop').value = r.site; if (r.price) $('#price').value = r.price;
-      draft.url = r.url; if (r.image) { draft.note = r.image; $('#prev').innerHTML = `<img class="ph" src="${esc(r.image)}" alt="">`; } $('#lerr').textContent = '';
-    } catch (x) { $('#lerr').textContent = 'That shop didn’t share its details. Fill them in yourself.'; draft.url = u; }
+      if (r.title && !$('#name').value) $('#name').value = r.title; if (r.site && !$('#shop').value) $('#shop').value = r.site; if (r.price && !$('#price').value) $('#price').value = r.price;
+      draft.url = r.url || draft.url || null;
+      if (r.image) { draft._remote = r.image; delete draft._blob; draft.photo = null; if (draft.sec === 'wish') draft.note = r.image; $('#prev').innerHTML = `<img class="ph" src="${esc(r.image)}" alt="" referrerpolicy="no-referrer">`; $('#rmrow').hidden = false; $('#lerr').textContent = 'Got the picture. It’s cut out when you save.'; }
+      else $('#lerr').textContent = 'No picture on that page. Try the picture’s own link: in Safari, touch and hold it, then Copy Link… or Copy.';
+    } catch (x) { $('#lerr').textContent = 'That shop blocked the app. In Safari, touch and hold the picture, tap Copy, then paste a cut-out here.'; if (draft.sec === 'wish') draft.url = u; }
   };
   if ($('#towash')) $('#towash').onclick = async () => { const on = !inWash(p.id); await post('wash', { ids: [p.id], on }); await load(); close(); draw(); toast(on ? 'In the wash' : 'Clean'); };
   $('#savep').onclick = savePiece;
@@ -280,7 +283,8 @@ async function takePhoto(file) {
   const alpha = clear / a > 0.02, type = alpha ? 'image/png' : 'image/jpeg';
   draft._blob = await new Promise(ok => c.toBlob(ok, type, 0.86)); draft._type = type;
   if (n) draft.color = '#' + [r, gg, b].map(v => Math.round(v / n).toString(16).padStart(2, '0')).join('');
-  draft._img = c.toDataURL(type, 0.6); $('#prev').innerHTML = `<img class="ph" src="${draft._img}" alt="">`;
+  draft._img = c.toDataURL(type, 0.6); $('#prev').innerHTML = `<img class="ph" src="${draft._img}" alt="">`; delete draft._remote;
+  if ($('#rmrow')) { $('#rmrow').hidden = alpha; }
 }
 async function savePiece() {
   const v = id => $('#' + id) ? $('#' + id).value.trim() : '';
@@ -290,10 +294,13 @@ async function savePiece() {
     const sec = v('sec'), body = { id: draft.id, name, cat: v('cat'), sec, kind: sec === 'out' ? v('kind') : null, size: (sec === 'wish' ? v('wsize') : v('size')) || null, shop: v('shop') || null, price: v('price') || null,
       note: v('note') || (draft.note && /^https:/.test(draft.note) ? draft.note : null), color: draft.color || null, url: draft.url || null, photo: draft.photo || null };
     const { id } = await post('piece', body);
-    if (draft._blob) { const r = await api('photo/' + id, { method: 'PUT', body: draft._blob, headers: { 'content-type': draft._type } }); await post('piece', { ...body, id, photo: r.key }); }
-    else if (!body.photo && body.note && /^https:/.test(body.note)) {   // a shop picture: make it a cut-out PNG of its own
-      $('#perr').textContent = 'Cutting out the picture…';
-      try { const r = await post('cutout', { id, url: body.note }); await ensureCut(r.key, r); await post('piece', { ...body, id, photo: r.key }); } catch (e) {}
+    const rm = $('#rmbg') ? $('#rmbg').checked : true, remote = draft._remote || (!body.photo && body.note && /^https:/.test(body.note) ? body.note : null);
+    if (draft._blob) {
+      const r = await api('photo/' + id, { method: 'PUT', body: draft._blob, headers: { 'content-type': draft._type } }); await post('piece', { ...body, id, photo: r.key });
+      if (rm && draft._type !== 'image/png') { $('#perr').textContent = 'Taking the background away…'; try { const c = await post('recut', { key: r.key }); await ensureCut(c.key, c); } catch (e) {} }
+    } else if (!body.photo && remote) {   // a picture from a listing: keep it as a cut-out PNG of its own
+      $('#perr').textContent = rm ? 'Cutting out the picture…' : 'Saving the picture…';
+      try { const r = await post('cutout', { id, url: remote, keep: !rm }); if (rm) await ensureCut(r.key, r); await post('piece', { ...body, id, photo: r.key }); } catch (e) { $('#perr').textContent = 'Couldn’t fetch that picture. Copy it in Safari and paste it instead.'; }
     }
     if (draft._gen) for (const k of draft._gen) if (k !== draft.photo) api('photo/' + k.slice(2), { method: 'DELETE' }).catch(() => {});
     if (sec === 'wish' && body.url) { $('#perr').textContent = 'Checking the price…'; await post('watch/' + id).catch(() => {}); }

@@ -134,3 +134,6 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .lay.acc{z-index:3}
 
 .opts.web .op{font-size:11px;color:var(--mut)}.opts.web .bx{height:110px}
+
+.chk{display:flex;align-items:center;gap:8px;font-size:14px;margin:-2px 0 10px}.chk input{width:18px;height:18px;accent-color:var(--acc)}
+.chk[hidden]{display:none}
