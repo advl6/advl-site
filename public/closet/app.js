@@ -19,7 +19,7 @@ const SECS = [['closet', 'my closet'], ['wish', 'wishlist'], ['out', 'on its way
 const SLOT = { outer: 'coat', tops: 'top', dresses: 'top', bottoms: 'bottom', shoes: 'shoes', bags: 'bag' };
 const HOME = { lat: 37.79, lon: -122.42 };  // Hyde & Post, for the feels-like in plan
 
-const S = { tab: 'closet', sec: 'closet', cat: 'all', out: 'sell', mode: 'wire', wear: {}, d: null, wx: {} };
+const S = { tab: 'closet', sec: 'closet', cat: 'all', out: 'sell', mode: 'wire', wear: {}, fit: {}, fitId: null, d: null, wx: {} };
 const P = id => S.d.pieces.find(p => p.id === id);
 const pic = (p, cls = 'ph') => p && p.photo ? `<img class="${cls}" src="/api/closet/photo/${esc(p.photo.slice(2))}" alt="${esc(p.name)}" loading="lazy" decoding="async">` : `<span class="sw" style="background:${esc(p && p.color || '#E0D3BA')}" aria-label="${esc(p ? p.name : '')}"></span>`;
 const inWash = id => S.d.wash.some(w => w.id === id);
@@ -58,7 +58,7 @@ async function load() { S.d = await api('all'); $('#tabs').hidden = false; $('#m
 /* ---------- screens ---------- */
 function route() {
   const h = location.hash.slice(1);
-  if (h === 'wash') { S.tab = 'closet'; S.sec = 'wash'; history.replaceState(null, '', location.pathname); }
+  if (h === 'wash' || h === 'wish') { S.tab = 'closet'; S.sec = h; history.replaceState(null, '', location.pathname); }
   draw();
 }
 function draw() {
@@ -81,7 +81,7 @@ const V = {
     } else if (S.sec === 'wish') {
       const list = all.filter(p => p.sec === 'wish');
       h += `<button class="card" data-add="wish" style="justify-content:center;border:1.5px dashed var(--acc);color:var(--acc);font-weight:600">+ paste a link from a shop</button>`;
-      h += list.map(p => `<button class="card" data-piece="${p.id}"><span class="ar">${p.url && p.photo == null && p.note && /^https:/.test(p.note) ? `<img class="ph" src="${esc(p.note)}" alt="">` : pic(p)}</span><span class="tx"><b>${esc(p.name)}</b><span class="sub">${esc([p.shop, p.price].filter(Boolean).join(' · '))}</span></span></button>`).join('') || '<p class="pad soft">Nothing on your wishlist yet.</p>';
+      h += list.map(wishCard).join('') || '<p class="pad soft">Nothing on your wishlist yet. Paste a link and its price and stock are watched for you.</p>';
     } else if (S.sec === 'out') {
       const list = all.filter(p => p.sec === 'out'), n = k => list.filter(p => (p.kind || 'donate') === k).length;
       h += `<div class="seg">${['sell', 'donate', 'gift'].map(k => `<button class="${k === S.out ? 'on' : ''}" data-out="${k}">${k} · ${n(k)}</button>`).join('')}</div>`;
@@ -104,13 +104,15 @@ const V = {
   'try on'() {
     const slots = ['coat', 'top', 'bottom', 'shoes', 'bag'], pos = { coat: [14, 66, 46], top: [16, 50, 34], bottom: [42, 42, 40], shoes: [86, 34, 12], bag: [44, 24, 18] };
     const lay = s => { const p = P(S.wear[s]); if (!p) return ''; const [top, w, hgt] = pos[s], dress = s === 'top' && p.cat === 'dresses';
-      return `<div class="lay" style="top:${top}%;width:${dress ? 56 : w}%;height:${dress ? 62 : hgt}%;${s === 'bag' ? 'left:78%' : ''}">${pic(p)}</div>`; };
+      return `<div class="lay${p.sec === 'wish' ? ' w' : ''}" data-lay="${p.id}" style="top:${top}%;width:${dress ? 56 : w}%;height:${dress ? 62 : hgt}%;${s === 'bag' ? 'left:78%;' : ''}transform:${fitT(S.fit[p.id])}">${pic(p)}</div>`; };
+    const wishes = Object.values(S.wear).map(P).filter(p => p && p.sec === 'wish'), cost = wishes.reduce((n, p) => n + (((S.d.watch || {})[p.id] || {}).price ?? (parseFloat(String(p.price || '').replace(/[^\d.]/g, '')) || 0)), 0);
     const body = S.mode === 'photo' && S.d.me ? `<img src="/api/closet/photo/${esc(S.d.me.slice(2))}" alt="your photo">` : doll();
     const order = ['bottom', 'shoes', 'top', 'coat', 'bag'];
     const feels = S.wx[dayStr(0)];
-    return `<div class="tz"><div class="seg" style="padding:0;width:180px">${['wire', 'photo'].map(m => `<button class="${m === S.mode ? 'on' : ''}" data-mode="${m}">${m}</button>`).join('')}</div><span class="sub">tap a layer to swap</span></div>
-      <div class="stage"><div class="doll"><div class="base">${body}</div>${order.map(lay).join('')}</div>
-      <div class="rail">${slots.map(s => `<button class="rl" data-slot="${s}" aria-label="Choose ${s}">${S.wear[s] && P(S.wear[s]) ? pic(P(S.wear[s])) : '<span class="sub">+</span>'}<small>${s}</small></button>`).join('')}</div></div>
+    return `<div class="tz"><div class="seg" style="padding:0;width:180px">${['wire', 'photo'].map(m => `<button class="${m === S.mode ? 'on' : ''}" data-mode="${m}">${m}</button>`).join('')}</div><span class="sub">tap the rail to swap</span></div>
+      <div class="stage"><div class="doll" id="doll"><div class="base">${body}</div>${order.map(lay).join('')}</div>
+      <div class="rail">${slots.map(s => { const p = S.wear[s] && P(S.wear[s]); return `<button class="rl${p && p.sec === 'wish' ? ' w' : ''}" data-slot="${s}" aria-label="Choose ${s}">${p ? pic(p) : '<span class="sub">+</span>'}${p && p.sec === 'wish' ? '<i class="wt">wish</i>' : ''}<small>${s}</small></button>`; }).join('')}</div></div>
+      <div class="lg">${wishes.length ? `<span><i></i>from your wishlist${cost ? ' · ' + money(cost) + ' to make this look' : ''}</span>` : '<span>drag to move · pinch to size · twist to turn</span>'}${Object.keys(S.fit).length ? '<button class="lnk" data-refit>reset fit</button>' : ''}</div>
       ${feels != null ? `<div class="wx"><b>feels ${feels}°</b> at its coldest today · ${S.wear.coat ? 'coat on ✓' : feels < 52 ? 'add a coat' : 'no coat needed'}</div>` : ''}
       <div class="btns"><button class="p" data-save>Save outfit</button><button data-planfit>Plan for…</button></div>`;
   },
@@ -139,6 +141,63 @@ function morningCard() {
     <div class="acts"><button class="sm p" data-wore="yes">✓ Wore it</button><button class="sm" data-wore="other">Wore something else</button><button class="sm" data-wore="no">Didn’t</button></div>`
     : `<p class="sub" style="margin:6px 0 8px">Nothing was planned. Pick what you wore and it goes on the wash list.</p><div class="acts"><button class="sm p" data-wore="other">Pick pieces</button><button class="sm" data-wore="no">Skip</button></div>`}</div>`;
 }
+/* ---------- wishlist card: today's price, the old one crossed out, what changed, a small price line ---------- */
+const money = (n, cur) => n == null ? '' : (!cur || cur === 'USD' ? '$' : cur + ' ') + (Math.round(n * 100) % 100 ? n.toFixed(2) : String(Math.round(n)));
+const ago = t => { const m = (Date.now() - t) / 6e4; return m < 60 ? Math.max(1, Math.round(m)) + 'm ago' : m < 2880 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; };
+function wishCard(p) {
+  const w = (S.d.watch || {})[p.id], hi = (S.d.hist || {})[p.id] || [], tags = [];
+  const img = p.photo ? pic(p) : p.note && /^https:/.test(p.note) ? `<img class="ph" src="${esc(p.note)}" alt="">` : pic(p);
+  let price = p.price ? esc(p.price) : '', was = '';
+  if (w && w.price != null) {
+    price = money(w.price, w.cur);
+    if (w.was && w.was > w.price) { was = money(w.was, w.cur); tags.push(['', `on sale −${Math.round((1 - w.price / w.was) * 100)}%`]); }
+    else if (w.high && w.high > w.price + 0.004) was = money(w.high, w.cur);
+    if (hi.length > 1 && w.low != null && w.price <= w.low + 0.004 && w.high > w.price) tags.unshift(['m', 'lowest yet']);
+  }
+  if (w) {
+    if (w.stock === 'gone') tags.push(['d', 'sold out · listing gone']);
+    else if (p.size && w.size_stock === 'out') tags.push(['d', `out of stock in ${p.size}`]);
+    else if (w.stock === 'out') tags.push(['d', 'sold out']);
+    else if (w.ev && /back in stock/.test(w.ev) && Date.now() - w.evt < 3 * 864e5) tags.push(['o', w.ev.split(' · ').find(x => /back in stock/.test(x)) + (p.size && !/ in /.test(w.ev) ? ' · ' + p.size : '')]);
+  }
+  let line = '';
+  if (hi.length > 1) { const ys = hi.map(x => x[1]), lo = Math.min(...ys), hh = Math.max(...ys), X = i => 2 + i * 92 / (hi.length - 1), Y = v => hh === lo ? 9 : 3 + (hh - v) * 12 / (hh - lo);
+    line = `<svg width="96" height="18" aria-hidden="true"><polyline points="${hi.map((x, i) => X(i).toFixed(1) + ',' + Y(x[1]).toFixed(1)).join(' ')}" fill="none" stroke="#5F7300" stroke-width="1.5"/><circle cx="${X(hi.length - 1)}" cy="${Y(ys[ys.length - 1])}" r="2.6" fill="#E62CC0"/></svg>`; }
+  const st = !p.url ? 'no link to watch' : !w ? 'first check soon' : w.err ? 'can’t check this shop' : 'checked ' + ago(w.checked);
+  return `<button class="wc" data-piece="${p.id}"><span class="im">${img}</span><span class="tx"><b>${esc(p.name)}</b><span class="sub">${esc([p.shop, p.size && 'size ' + p.size].filter(Boolean).join(' · '))}</span>
+    ${price ? `<span class="pr"><span class="now">${price}</span>${was ? `<span class="was">${was}</span>` : ''}</span>` : ''}
+    ${tags.length ? `<span class="tags">${tags.map(([c, t]) => `<span class="tg ${c}">${esc(t)}</span>`).join('')}</span>` : ''}
+    <span class="ln">${line || '<span></span>'}<span>${st}</span></span></span></button>`;
+}
+
+/* ---------- cut-outs on the phone: when the server couldn't remove the background, take away the plain background from the edges in ---------- */
+async function cutPlain(src) {
+  const img = new Image(); img.crossOrigin = 'anonymous'; img.src = src; await img.decode();
+  const k = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight)), w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h), px = d.data;
+  let br = 0, bg = 0, bb = 0, bn = 0; const edge = [];
+  for (let x = 0; x < w; x++) edge.push(x, (h - 1) * w + x); for (let y = 0; y < h; y++) edge.push(y * w, y * w + w - 1);
+  for (const i of edge) { br += px[i * 4]; bg += px[i * 4 + 1]; bb += px[i * 4 + 2]; bn++; }
+  br /= bn; bg /= bn; bb /= bn;
+  const dist = i => Math.hypot(px[i * 4] - br, px[i * 4 + 1] - bg, px[i * 4 + 2] - bb), T = 34, seen = new Uint8Array(w * h), q = [];
+  for (const i of edge) if (dist(i) < T * 1.4) { seen[i] = 1; q.push(i); }
+  while (q.length) { const i = q.pop(), x = i % w, y = (i / w) | 0; px[i * 4 + 3] = Math.min(px[i * 4 + 3], Math.max(0, Math.round((dist(i) - T * .5) / T * 255)));
+    for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]) if (j >= 0 && !seen[j] && dist(j) < T * 1.4) { seen[j] = 1; q.push(j); } }
+  g.putImageData(d, 0, 0);
+  return await new Promise(ok => c.toBlob(ok, 'image/png'));
+}
+async function ensureCut(key, r) {
+  try {
+    if (r.cut) {   // trust it only if the edges really came out clear
+      const img = new Image(); img.src = '/api/closet/photo/' + key.slice(2) + '?c=' + Date.now(); await img.decode();
+      const c = document.createElement('canvas'), n = 24; c.width = c.height = n; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, n, n);
+      const px = g.getImageData(0, 0, n, n).data; let clear = 0, all = 0;
+      for (let i = 0; i < n; i++) for (const [x, y] of [[i, 0], [i, n - 1], [0, i], [n - 1, i]]) { all++; if (px[(y * n + x) * 4 + 3] < 40) clear++; }
+      if (clear / all > 0.5) return;
+    } const blob = await cutPlain('/api/closet/photo/' + key.slice(2) + '?v=' + Date.now()); await api('photo/' + key.slice(2), { method: 'PUT', body: blob, headers: { 'content-type': 'image/png' } }); } catch (e) {}
+}
+
 function doll() {
   const R = [[0, 8], [14, 10], [18, 30], [14, 48], [9, 56], [10, 64], [34, 72], [44, 84], [46, 110], [54, 160], [60, 200], [52, 204], [44, 170], [38, 128], [36, 150], [34, 190], [40, 214], [36, 250], [30, 300], [26, 350], [22, 392], [26, 404], [10, 406], [8, 392], [8, 350], [6, 300], [4, 240], [0, 236]];
   const w = 170, h = 500, col = '#E62CC0', cx = w / 2, X = x => cx + x * w / 150, Y = y => y * h / 420;
@@ -161,13 +220,16 @@ function pieceSheet(p, sec) {
   sheet(`<h2>// ${p ? 'edit piece' : s === 'wish' ? 'add to wishlist' : 'add a piece'}</h2>
     <div class="prev" id="prev">${draft.photo ? pic(draft) : draft._img ? `<img class="ph" src="${esc(draft._img)}" alt="">` : '<span class="sub">no photo yet</span>'}</div>
     ${s === 'wish' ? `<label class="fld"><span>shop link</span><input id="url" type="url" inputmode="url" placeholder="https://" value="${esc(draft.url || '')}"></label><button class="sm" id="readlink" type="button">read the link</button><p class="err" id="lerr"></p>` : ''}
-    <div class="acts" style="margin:0 0 12px"><label class="sm p" style="display:inline-flex;align-items:center">${draft.photo || draft._blob ? 'change photo' : '+ photo'}<input id="file" type="file" accept="image/*" hidden></label><button class="sm" id="paste" type="button">paste a cut-out</button></div>
-    <p class="sub" style="margin:-4px 0 12px">For a clean cut-out: in Photos, touch and hold the piece until it lifts, tap Copy, then come back and tap paste a cut-out.</p>
+    <div class="acts" style="margin:0 0 12px"><label class="sm p" style="display:inline-flex;align-items:center">${draft.photo || draft._blob ? 'change photo' : '+ photo'}<input id="file" type="file" accept="image/*" hidden></label><button class="sm" id="paste" type="button">paste a cut-out</button>${s !== 'wish' ? '<button class="sm" id="desc" type="button">describe it</button>' : ''}</div>
+    <div id="descp" hidden><label class="fld"><span>what is it?</span><textarea id="dtext" placeholder="black wool midi skirt, A-line, side slit, small gold button at the waist"></textarea></label>
+      <button class="sm p" id="dgo" type="button">make pictures</button><div class="opts" id="dopts"></div><p class="sub" id="dmsg" style="margin:-4px 0 12px"></p></div>
+    <p class="sub" id="liftnote" style="margin:-4px 0 12px">For a clean cut-out: in Photos, touch and hold the piece until it lifts, tap Copy, then come back and tap paste a cut-out.</p>
     <label class="fld"><span>name</span><input id="name" value="${esc(draft.name || '')}" placeholder="cream knit"></label>
     <div class="two"><label class="fld"><span>category</span><select id="cat">${CATS.map(c => `<option${c === draft.cat ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
     <label class="fld"><span>section</span><select id="sec">${SECS.filter(x => x[0] !== 'wash').map(([k, n]) => `<option value="${k}"${k === s ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
     <div id="outf" ${s === 'out' ? '' : 'hidden'}><div class="two"><label class="fld"><span>sell, donate or gift</span><select id="kind">${['sell', 'donate', 'gift'].map(k => `<option${k === (draft.kind || 'sell') ? ' selected' : ''}>${k}</option>`).join('')}</select></label>
       <label class="fld"><span>size</span><input id="size" value="${esc(draft.size || '')}"></label></div></div>
+    ${s === 'wish' ? `<label class="fld"><span>your size (stock alerts follow this size)</span><input id="wsize" value="${esc(draft.size || '')}" placeholder="M, 38, 27…" autocapitalize="characters"></label>` : ''}
     <div class="two"><label class="fld"><span>${s === 'wish' ? 'shop' : 'brand'}</span><input id="shop" value="${esc(draft.shop || '')}"></label><label class="fld"><span>price</span><input id="price" inputmode="decimal" value="${esc(draft.price || '')}"></label></div>
     <label class="fld"><span>note</span><textarea id="note" placeholder="${s === 'archive' ? 'why you’re keeping it' : s === 'out' ? 'description for the listing' : ''}">${esc(draft.note && !/^https:/.test(draft.note) ? draft.note : '')}</textarea></label>
     ${p && p.sec === 'closet' ? `<div class="acts" style="margin-bottom:10px"><button class="sm" id="towash" type="button">${inWash(p.id) ? 'washed ✓' : 'put in the wash'}</button></div>` : ''}
@@ -176,6 +238,8 @@ function pieceSheet(p, sec) {
   $('#sec').onchange = e => { $('#outf').hidden = e.target.value !== 'out'; };
   $('#file').onchange = e => e.target.files[0] && takePhoto(e.target.files[0]);
   $('#paste').onclick = pasteImage;
+  if ($('#desc')) $('#desc').onclick = () => { $('#descp').hidden = !$('#descp').hidden; $('#liftnote').hidden = !$('#descp').hidden; if (!$('#descp').hidden) $('#dtext').focus(); };
+  if ($('#dgo')) $('#dgo').onclick = describe;
   if ($('#readlink')) $('#readlink').onclick = async () => {
     const u = $('#url').value.trim(); $('#lerr').textContent = 'Reading…';
     try { const r = await post('link', { url: u }); if (r.error) throw new Error(r.error);
@@ -212,16 +276,40 @@ async function savePiece() {
   const name = v('name'); if (!name) { $('#perr').textContent = 'Give it a name.'; return; }
   $('#savep').disabled = true; $('#perr').textContent = 'Saving…';
   try {
-    const sec = v('sec'), body = { id: draft.id, name, cat: v('cat'), sec, kind: sec === 'out' ? v('kind') : null, size: v('size') || null, shop: v('shop') || null, price: v('price') || null,
+    const sec = v('sec'), body = { id: draft.id, name, cat: v('cat'), sec, kind: sec === 'out' ? v('kind') : null, size: (sec === 'wish' ? v('wsize') : v('size')) || null, shop: v('shop') || null, price: v('price') || null,
       note: v('note') || (draft.note && /^https:/.test(draft.note) ? draft.note : null), color: draft.color || null, url: draft.url || null, photo: draft.photo || null };
     const { id } = await post('piece', body);
     if (draft._blob) { const r = await api('photo/' + id, { method: 'PUT', body: draft._blob, headers: { 'content-type': draft._type } }); await post('piece', { ...body, id, photo: r.key }); }
+    else if (!body.photo && body.note && /^https:/.test(body.note)) {   // a shop picture: make it a cut-out PNG of its own
+      $('#perr').textContent = 'Cutting out the picture…';
+      try { const r = await post('cutout', { id, url: body.note }); await ensureCut(r.key, r); await post('piece', { ...body, id, photo: r.key }); } catch (e) {}
+    }
+    if (draft._gen) for (const k of draft._gen) if (k !== draft.photo) api('photo/' + k.slice(2), { method: 'DELETE' }).catch(() => {});
+    if (sec === 'wish' && body.url) { $('#perr').textContent = 'Checking the price…'; await post('watch/' + id).catch(() => {}); }
     await load(); close(); draw(); toast('Saved');
   } catch (x) { $('#perr').textContent = 'Couldn’t save. Try again.'; $('#savep').disabled = false; }
 }
+/* describe the item: three pictures from her words (sketch, wireframe, render), each cut out; she picks one */
+async function describe() {
+  const text = $('#dtext').value.trim(); if (!text) { $('#dmsg').textContent = 'Write what the piece is first.'; return; }
+  const styles = ['sketch', 'wireframe', 'render'];
+  $('#dgo').disabled = true; $('#dmsg').textContent = 'Drawing… about 10 seconds.';
+  $('#dopts').innerHTML = styles.map(st => `<button class="op" type="button" data-st="${st}" disabled><span class="bx"><span class="spin"></span></span>${st}</button>`).join('');
+  draft._gen = draft._gen || [];
+  await Promise.all(styles.map(async st => {
+    const b = $(`#dopts [data-st="${st}"]`);
+    try { const r = await post('describe', { text, style: st }); await ensureCut(r.key, r); draft._gen.push(r.key);
+      b.dataset.key = r.key; b.disabled = false; b.querySelector('.bx').innerHTML = `<img class="ph" src="/api/closet/photo/${esc(r.key.slice(2))}?v=${Date.now()}" alt="${st} of ${esc(text)}">`;
+      b.onclick = () => { $('#dopts').querySelectorAll('.op').forEach(x => x.classList.toggle('on', x === b)); draft.photo = r.key; delete draft._blob; draft._img = null;
+        $('#prev').innerHTML = b.querySelector('.bx').innerHTML; if (!$('#name').value) $('#name').value = text.split(',')[0].slice(0, 60); };
+    } catch (e) { b.querySelector('.bx').innerHTML = '<span class="sub">didn’t work</span>'; }
+  }));
+  $('#dgo').disabled = false; $('#dgo').textContent = 'make new ones';
+  $('#dmsg').textContent = $('#dopts [data-key]') ? 'Tap the one you want. It’s saved as a cut-out PNG.' : 'Couldn’t draw it right now. Try again in a minute.';
+}
 function chooser(title, list, multi, done, current = []) {
   const sel = new Set(current);
-  sheet(`<h2>// ${esc(title)}</h2>${list.length ? `<div class="pick">${list.map(p => `<button data-p="${p.id}" class="${sel.has(p.id) ? 'on' : ''}">${pic(p)}<span>${esc(p.name)}</span></button>`).join('')}</div>` : '<p class="soft" style="margin-bottom:12px">Nothing to pick from yet.</p>'}
+  sheet(`<h2>// ${esc(title)}</h2>${list.length ? `<div class="pick">${list.map(p => `<button data-p="${p.id}" class="${sel.has(p.id) ? 'on' : ''}${p.sec === 'wish' ? ' w' : ''}">${p.sec === 'wish' ? '<i class="wt">wish</i>' : ''}${pic(p)}<span>${esc(p.name)}</span></button>`).join('')}</div>` : '<p class="soft" style="margin-bottom:12px">Nothing to pick from yet.</p>'}
     ${multi ? '<button class="big p" id="cdone">Done</button>' : '<button class="big" id="cnone">None</button>'}`);
   $('#sheetIn').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const id = b.dataset.p; if (!multi) { close(); done(id); return; } sel.has(id) ? sel.delete(id) : sel.add(id); b.classList.toggle('on'); });
   if (multi) $('#cdone').onclick = () => { close(); done([...sel]); }; else $('#cnone').onclick = () => { close(); done(null); };
@@ -270,6 +358,42 @@ async function weather() {
   } catch (e) {}
 }
 
+/* ---------- try on: drag to move a piece, pinch to size it, twist to turn it (saved with the outfit) ---------- */
+const fitT = f => f ? `translate(calc(-50% + ${(f.x * 100).toFixed(2)}cqw), ${(f.y * 100).toFixed(2)}cqh) rotate(${f.r}deg) scale(${f.s})` : 'translateX(-50%)';
+const G = { pts: new Map(), el: null, id: null, start: null };
+document.addEventListener('pointerdown', e => {
+  const doll = e.target.closest('#doll'); if (!doll) return;
+  const lay = e.target.closest('[data-lay]');
+  if (!G.el && !lay) return;
+  if (!G.el) { G.el = lay; G.id = lay.dataset.lay; G.el.classList.add('sel'); }
+  G.pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { doll.setPointerCapture(e.pointerId); } catch (x) {}
+  G.start = { f: { x: 0, y: 0, s: 1, r: 0, ...(S.fit[G.id] || {}) }, pts: new Map([...G.pts].map(([k, v]) => [k, { ...v }])), W: doll.clientWidth, H: doll.clientHeight };
+  e.preventDefault();
+});
+document.addEventListener('pointermove', e => {
+  if (!G.el || !G.pts.has(e.pointerId)) return;
+  G.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const a = [...G.start.pts.values()], b = [...G.pts.values()], f = { ...G.start.f };
+  const mid = q => ({ x: q.reduce((n, p) => n + p.x, 0) / q.length, y: q.reduce((n, p) => n + p.y, 0) / q.length });
+  if (a.length !== b.length) return;
+  const m0 = mid(a), m1 = mid(b); f.x += (m1.x - m0.x) / G.start.W; f.y += (m1.y - m0.y) / G.start.H;
+  if (a.length >= 2) {
+    const d0 = Math.hypot(a[1].x - a[0].x, a[1].y - a[0].y), d1 = Math.hypot(b[1].x - b[0].x, b[1].y - b[0].y);
+    if (d0 > 8) f.s = Math.min(4, Math.max(.25, f.s * d1 / d0));
+    f.r += (Math.atan2(b[1].y - b[0].y, b[1].x - b[0].x) - Math.atan2(a[1].y - a[0].y, a[1].x - a[0].x)) * 180 / Math.PI;
+  }
+  G.cur = f; G.el.style.transform = fitT(f);
+});
+const lift = e => {
+  if (!G.el || !G.pts.has(e.pointerId)) return;
+  if (G.cur) S.fit[G.id] = G.cur;
+  G.pts.delete(e.pointerId);
+  if (G.pts.size) { G.start = { f: { ...S.fit[G.id] }, pts: new Map([...G.pts].map(([k, v]) => [k, { ...v }])), W: G.start.W, H: G.start.H }; G.cur = null; return; }
+  G.el.classList.remove('sel'); const moved = !!G.cur; G.el = null; G.cur = null;
+  if (moved && !document.querySelector('[data-refit]')) draw();
+};
+document.addEventListener('pointerup', lift); document.addEventListener('pointercancel', lift);
+
 /* ---------- taps ---------- */
 document.addEventListener('click', async e => {
   if (e.target.closest('[data-close]')) return close();
@@ -288,27 +412,31 @@ document.addEventListener('click', async e => {
   if (d.clean) { await post('wash', d.clean === 'all' ? { all: true } : { ids: [d.clean], on: false }); await load(); draw(); return toast(d.clean === 'all' ? 'All clean' : 'Clean'); }
   if (d.wore) {
     const y = dayStr(-1), pl = S.d.plan.find(x => x.day === y), o = pl && S.d.outfits.find(x => x.id === pl.outfit);
-    if (d.wore === 'yes') { await post('wore', { day: y, outfit: o.id, how: 'yes', pieces: o.pieces }); await load(); draw(); return toast('On the wash list'); }
+    if (d.wore === 'yes') { await post('wore', { day: y, outfit: o.id, how: 'yes', pieces: o.pieces.filter(id => P(id) && P(id).sec === 'closet') }); await load(); draw(); return toast('On the wash list'); }
     if (d.wore === 'no') { await post('wore', { day: y, outfit: o ? o.id : null, how: 'no', pieces: [] }); await load(); return draw(); }
     return chooser('what did you wear?', S.d.pieces.filter(p => p.sec === 'closet'), true, async ids => { await post('wore', { day: y, outfit: o ? o.id : null, how: 'other', pieces: ids }); await load(); draw(); toast('On the wash list'); });
   }
   if (d.slot) {
-    const s = d.slot, list = S.d.pieces.filter(p => p.sec === 'closet' && SLOT[p.cat] === s);
-    return chooser('choose ' + s, list, false, id => { if (id) S.wear[s] = id; else delete S.wear[s]; draw(); });
+    const s = d.slot, list = S.d.pieces.filter(p => (p.sec === 'closet' || p.sec === 'wish') && SLOT[p.cat] === s).sort((a, b) => (a.sec === 'wish') - (b.sec === 'wish'));
+    return chooser('choose ' + s, list, false, id => { const old = S.wear[s]; if (old && old !== id) delete S.fit[old]; if (id) S.wear[s] = id; else delete S.wear[s]; draw(); });
   }
   if ('save' in d) {
     const ids = Object.values(S.wear).filter(Boolean); if (!ids.length) return toast('Add a piece first');
-    sheet(`<h2>// save outfit</h2><label class="fld"><span>name</span><input id="oname" placeholder="Office, cold"></label><button class="big p" id="osave">Save</button>`);
+    const cur = S.fitId && S.d.outfits.find(o => o.id === S.fitId), fit = Object.fromEntries(ids.filter(id => S.fit[id]).map(id => [id, S.fit[id]]));
+    sheet(`<h2>// save outfit</h2><label class="fld"><span>name</span><input id="oname" placeholder="Office, cold" value="${esc(cur ? cur.name : '')}"></label>
+      ${cur ? '<button class="big p" id="oupd">Save changes to this outfit</button><button class="big" id="osave">Save as a new outfit</button>' : '<button class="big p" id="osave">Save</button>'}`);
     $('#oname').focus();
-    $('#osave').onclick = async () => { await post('outfit', { name: $('#oname').value.trim() || 'Outfit', pieces: ids }); await load(); close(); toast('Saved to outfits'); };
+    const save = async id => { const r = await post('outfit', { id, name: $('#oname').value.trim() || 'Outfit', pieces: ids, fit }); S.fitId = r.id; await load(); close(); toast('Saved to outfits'); };
+    $('#osave').onclick = () => save(null); if ($('#oupd')) $('#oupd').onclick = () => save(cur.id);
     return;
   }
+  if ('refit' in d) { S.fit = {}; return draw(); }
   if ('planfit' in d) { S.tab = 'plan'; draw(); return toast('Save the outfit, then pick a day'); }
   if (d.fit) {
     const o = S.d.outfits.find(x => x.id === d.fit);
     sheet(`<h2>// ${esc(o.name)}</h2><div class="pick">${o.pieces.map(id => P(id) ? `<button disabled>${pic(P(id))}<span>${esc(P(id).name)}</span></button>` : '').join('')}</div>
       <button class="big p" id="otry">Try it on</button><button class="big" id="odel">Delete outfit</button>`);
-    $('#otry').onclick = () => { S.wear = {}; o.pieces.forEach(id => { const p = P(id); if (p && SLOT[p.cat]) S.wear[SLOT[p.cat]] = id; }); close(); S.tab = 'try on'; draw(); };
+    $('#otry').onclick = () => { S.wear = {}; S.fit = { ...(o.fit || {}) }; S.fitId = o.id; o.pieces.forEach(id => { const p = P(id); if (p && SLOT[p.cat]) S.wear[SLOT[p.cat]] = id; }); close(); S.tab = 'try on'; draw(); };
     $('#odel').onclick = async () => { await api('outfit/' + o.id, { method: 'DELETE' }); await load(); close(); draw(); };
     return;
   }

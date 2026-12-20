@@ -2,6 +2,8 @@
 // 1. /img/og/card.jpg returns one of the three business-card fronts at random, so a shared link shows a different card (Ariana, 11/15).
 // 2. /api/closet/* is advl closet, Ariana's private closet app (live 12/20): her pieces in D1 (binding DB), photos in R2 (binding PHOTOS),
 //    her own sign-in (a passphrase, set once with a one-time setup code), and the morning "did you wear it?" push (cron, Web Push).
+//    Wishlist links are watched for price and stock (hourly cron, each link about every 6 hours) and alert by push (12/20);
+//    shop pictures and described pieces become cut-out PNGs (Images binding, background removal); described pieces are drawn by Workers AI.
 // Everything else goes straight to the files.
 
 const SETUP_HASH = '761dd3088a1d1c884b36f7d4a2f1dfceba82fc1a68bb6f4832e3f761bfbf0f6d'; // sha-256 of the one-time setup code given to Ariana in chat
@@ -24,7 +26,11 @@ export default {
     }
     return env.ASSETS.fetch(request);
   },
-  async scheduled(event, env, ctx) { ctx.waitUntil(morning(env)); }
+  async scheduled(event, env, ctx) {
+    // hourly: the morning check-in at 8 am Pacific (summer and winter), and a few wishlist links each hour
+    const h = +new Intl.DateTimeFormat('en-US', { timeZone: ZONE, hour: 'numeric', hour12: false }).format(new Date());
+    ctx.waitUntil((async () => { if (h === 8) await morning(env).catch(() => {}); await watchAll(env).catch(() => {}); })());
+  }
 };
 
 /* ---------- helpers ---------- */
@@ -45,8 +51,10 @@ function schema(env) {
     `CREATE TABLE IF NOT EXISTS wash (id TEXT PRIMARY KEY, since TEXT)`,
     `CREATE TABLE IF NOT EXISTS outfits (id TEXT PRIMARY KEY, name TEXT, pieces TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS plan (day TEXT PRIMARY KEY, outfit TEXT, worn TEXT)`,
-    `CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, sub TEXT, created INTEGER)`
-  ].map(q => env.DB.prepare(q))).catch(e => { ready = null; throw e; });
+    `CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, sub TEXT, created INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS watch (id TEXT PRIMARY KEY, price REAL, was REAL, cur TEXT, low REAL, high REAL, stock TEXT, size_stock TEXT, ev TEXT, evt INTEGER, checked INTEGER, err TEXT)`,
+    `CREATE TABLE IF NOT EXISTS hist (id TEXT, t INTEGER, price REAL)`
+  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).catch(e => { ready = null; throw e; });
 }
 const kvGet = async (env, k) => (await env.DB.prepare('SELECT v FROM kv WHERE k=?').bind(k).first())?.v ?? null;
 const kvSet = (env, k, v) => env.DB.prepare('INSERT INTO kv (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').bind(k, v).run();
@@ -113,10 +121,13 @@ async function closet(request, env, url) {
   const DB = env.DB;
 
   if (path === 'all') {
-    const [p, w, o, pl, s] = await DB.batch([
+    const [p, w, o, pl, s, wa, hi] = await DB.batch([
       DB.prepare('SELECT * FROM pieces ORDER BY created DESC'), DB.prepare('SELECT * FROM wash'), DB.prepare('SELECT * FROM outfits ORDER BY created DESC'),
-      DB.prepare('SELECT * FROM plan WHERE day >= ? AND day <= ?').bind(day(Date.now(), -14), day(Date.now(), 21)), DB.prepare('SELECT COUNT(*) AS n FROM subs')]);
-    return J({ pieces: p.results, wash: w.results, outfits: o.results.map(x => ({ ...x, pieces: JSON.parse(x.pieces || '[]') })), plan: pl.results, subs: s.results[0].n, today: day(), me: await kvGet(env, 'me_photo') });
+      DB.prepare('SELECT * FROM plan WHERE day >= ? AND day <= ?').bind(day(Date.now(), -14), day(Date.now(), 21)), DB.prepare('SELECT COUNT(*) AS n FROM subs'),
+      DB.prepare('SELECT * FROM watch'), DB.prepare('SELECT id,t,price FROM hist WHERE t > ? ORDER BY t').bind(Date.now() - 120 * 864e5)]);
+    const hist = {}; for (const r of hi.results) (hist[r.id] = hist[r.id] || []).push([r.t, r.price]);
+    return J({ pieces: p.results, wash: w.results, outfits: o.results.map(x => ({ ...x, pieces: JSON.parse(x.pieces || '[]'), fit: JSON.parse(x.fit || '{}') })), plan: pl.results, subs: s.results[0].n, today: day(), me: await kvGet(env, 'me_photo'),
+      watch: Object.fromEntries(wa.results.map(r => [r.id, r])), hist });
   }
   if (path === 'piece' && M === 'POST') {
     const b = await body(), id = b.id || rid(9), f = ['name', 'cat', 'sec', 'kind', 'note', 'color', 'photo', 'shop', 'price', 'url', 'size'].map(k => b[k] == null ? null : String(b[k]).slice(0, k === 'note' ? 2000 : 600));
@@ -129,7 +140,7 @@ async function closet(request, env, url) {
   if ((m = /^piece\/([\w-]+)$/.exec(path)) && M === 'DELETE') {
     const p = await DB.prepare('SELECT photo FROM pieces WHERE id=?').bind(m[1]).first();
     if (p && p.photo) await env.PHOTOS.delete(p.photo);
-    await DB.batch([DB.prepare('DELETE FROM pieces WHERE id=?').bind(m[1]), DB.prepare('DELETE FROM wash WHERE id=?').bind(m[1])]);
+    await DB.batch(['pieces', 'wash', 'watch', 'hist'].map(t => DB.prepare(`DELETE FROM ${t} WHERE id=?`).bind(m[1])));
     return J({ ok: true });
   }
   if ((m = /^photo\/([\w-]+)$/.exec(path))) {
@@ -155,8 +166,10 @@ async function closet(request, env, url) {
   }
   if (path === 'outfit' && M === 'POST') {
     const b = await body(), id = b.id || rid(9);
-    await DB.prepare('INSERT INTO outfits (id,name,pieces,created) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,pieces=excluded.pieces')
-      .bind(id, String(b.name || 'Outfit').slice(0, 80), JSON.stringify((b.pieces || []).map(String).slice(0, 12)), Date.now()).run();
+    const ids = (b.pieces || []).map(String).slice(0, 12), fit = {};
+    for (const k of ids) { const f = b.fit && b.fit[k]; if (f) fit[k] = { x: +(+f.x || 0).toFixed(4), y: +(+f.y || 0).toFixed(4), s: +(+f.s || 1).toFixed(3), r: +(+f.r || 0).toFixed(1) }; }
+    await DB.prepare('INSERT INTO outfits (id,name,pieces,created,fit) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,pieces=excluded.pieces,fit=excluded.fit')
+      .bind(id, String(b.name || 'Outfit').slice(0, 80), JSON.stringify(ids), Date.now(), JSON.stringify(fit)).run();
     return J({ id });
   }
   if ((m = /^outfit\/([\w-]+)$/.exec(path)) && M === 'DELETE') { await DB.prepare('DELETE FROM outfits WHERE id=?').bind(m[1]).run(); return J({ ok: true }); }
@@ -173,6 +186,29 @@ async function closet(request, env, url) {
     await DB.batch(q); return J({ ok: true });
   }
   if (path === 'link' && M === 'POST') return J(await readLink((await body()).url));
+  if ((m = /^watch\/([\w-]+)$/.exec(path)) && M === 'POST') {
+    const p = await DB.prepare('SELECT * FROM pieces WHERE id=?').bind(m[1]).first(); if (!p || !p.url) return J({ error: 'no link' }, 404);
+    return J({ watch: await checkOne(env, p, false) });
+  }
+  if (path === 'cutout' && M === 'POST') {   // a shop picture → a cut-out PNG in R2 for this piece
+    const b = await body(), id = String(b.id || ''); let src;
+    try { src = new URL(String(b.url || '')); } catch (e) { return J({ error: 'url' }, 400); }
+    if (src.protocol !== 'https:' || !/^[\w-]+$/.test(id)) return J({ error: 'url' }, 400);
+    const r = await fetch(src.toString(), { headers: { 'user-agent': UA, accept: 'image/*' } });
+    const type = (r.headers.get('content-type') || '').split(';')[0];
+    if (!r.ok || !/^image\//.test(type)) return J({ error: 'image' }, 502);
+    const buf = await r.arrayBuffer(); if (buf.byteLength > 15e6) return J({ error: 'big' }, 413);
+    return J(await keepCut(env, 'p/' + id, buf, type));
+  }
+  if (path === 'describe' && M === 'POST') {  // words → a sketch, wireframe or render → a cut-out PNG
+    const b = await body(), text = String(b.text || '').trim().slice(0, 400), style = STYLES[b.style] ? b.style : 'sketch';
+    if (!text) return J({ error: 'text' }, 400);
+    if (!env.AI) return J({ error: 'ai' }, 503);
+    let out; try { out = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: STYLES[style](text), steps: 6, seed: Math.floor(Math.random() * 1e6) }); }
+    catch (e) { return J({ error: 'ai', detail: String(e.message || e).slice(0, 200) }, 502); }
+    if (!out || !out.image) return J({ error: 'ai' }, 502);
+    return J(await keepCut(env, 'p/g' + rid(8), unb64u(out.image.replace(/\+/g, '-').replace(/\//g, '_')).buffer, 'image/jpeg'));
+  }
   if (path === 'push/key') return J({ key: (await vapid(env)).pub });
   if (path === 'push/sub' && M === 'POST') {
     const b = await body(), s = b.sub; if (!s || !/^https:\/\//.test(s.endpoint || '') || !s.keys) return J({ error: 'sub' }, 400);
@@ -188,7 +224,7 @@ async function readLink(raw) {
   let u; try { u = new URL(String(raw || '')); } catch (e) { return { error: 'url' }; }
   if (u.protocol !== 'https:') return { error: 'url' };
   try {
-    const r = await fetch(u.toString(), { headers: { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1', accept: 'text/html' }, redirect: 'follow', cf: { cacheTtl: 0 } });
+    const r = await fetch(u.toString(), { headers: { 'user-agent': UA, accept: 'text/html' }, redirect: 'follow', cf: { cacheTtl: 0 } });
     const html = (await r.text()).slice(0, 600000);
     const meta = k => { const re = new RegExp(`<meta[^>]+(?:property|name|itemprop)=["']${k}["'][^>]*>`, 'i'), t = re.exec(html); if (!t) return ''; const c = /content=["']([^"']*)["']/i.exec(t[0]); return c ? c[1] : ''; };
     const dec = s => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
@@ -201,6 +237,108 @@ async function readLink(raw) {
     const site = dec(meta('og:site_name')) || u.hostname.replace(/^www\./, '');
     return { title: dec(title).slice(0, 140), price: price ? ((cur === 'USD' || !cur ? '$' : cur + ' ') + price.replace(/\.00$/, '')) : '', image: /^https:/.test(image) ? image : '', site, url: u.toString() };
   } catch (e) { return { error: 'fetch', site: u.hostname }; }
+}
+
+/* ---------- cut-outs: background removal with the Images binding; if it isn't available, the phone cuts away the plain background itself ---------- */
+async function keepCut(env, key, buf, type) {
+  if (env.IMAGES) {
+    try {
+      const res = (await env.IMAGES.input(new Blob([buf]).stream()).transform({ segment: 'foreground', width: 1400, height: 1400, fit: 'scale-down' }).output({ format: 'image/png' })).response();
+      if (res.ok) { const png = await res.arrayBuffer(); await env.PHOTOS.put(key, png, { httpMetadata: { contentType: 'image/png' } }); return { key, cut: true }; }
+    } catch (e) {}
+  }
+  await env.PHOTOS.put(key, buf, { httpMetadata: { contentType: type } });
+  return { key, cut: false };
+}
+/* the three picture styles for "describe the item"; every one on plain white so the background comes away cleanly */
+const PLAIN = ', a single garment only, front view, centred, whole item in frame, no person, no mannequin, no hanger, no text, plain pure white background';
+const STYLES = {
+  sketch: t => `fashion technical flat sketch of ${t}, clean black ink line drawing with fine detail lines, no colour fill${PLAIN}`,
+  wireframe: t => `3D wireframe mesh of ${t}, thin glowing magenta (#E62CC0) polygon lines and quad grid following the garment's form, transparent surfaces, technical CAD wireframe render${PLAIN}`,
+  render: t => `photorealistic studio product photo of ${t}, invisible ghost mannequin, true colours and fabric texture, soft even light${PLAIN}`
+};
+
+/* ---------- wishlist watching: price, sale, stock in her size, restock, sold out ---------- */
+const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+const num = v => { if (v == null || v === '') return null; const n = parseFloat(String(v).replace(/[^\d.,]/g, '').replace(/,(?=\d{3}\b)/g, '').replace(',', '.')); return isFinite(n) ? n : null; };
+const AV = a => { a = String(a || '').toLowerCase(); if (!a) return null; return /instock|in_stock|limitedavailability|onlineonly|preorder|presale|backorder/.test(a) ? 'in' : /outofstock|soldout|discontinued|out_of_stock/.test(a) ? 'out' : null; };
+const sizeIs = (label, size) => { if (!size) return false; const z = String(size).trim().toLowerCase(); return String(label || '').toLowerCase().split(/\s*[\/|,\-–]\s*|\s+/).some(x => x === z) || String(label || '').trim().toLowerCase() === z; };
+async function inspect(raw, size) {
+  const u = new URL(raw), out = { price: null, was: null, cur: null, stock: null, size_stock: null };
+  let r; try { r = await fetch(u.toString(), { headers: { 'user-agent': UA, accept: 'text/html' }, redirect: 'follow' }); } catch (e) { return { ...out, err: 'fetch' }; }
+  if (r.status === 404 || r.status === 410) return { ...out, stock: 'gone' };
+  if (!r.ok) return { ...out, err: 'blocked ' + r.status };
+  const html = (await r.text()).slice(0, 1500000);
+  // Shopify shops publish the product with every size at <product>.js
+  if (/\/products\//.test(u.pathname) && /shopify/i.test(html)) {
+    try {
+      const j = await (await fetch(u.origin + u.pathname.replace(/\/$/, '') + '.js', { headers: { 'user-agent': UA, accept: 'application/json' } })).json();
+      const vs = j.variants || [], mine = vs.filter(v => sizeIs(v.title, size) || [v.option1, v.option2, v.option3].some(o => sizeIs(o, size)));
+      const pick = mine.find(v => v.available) || mine[0] || vs.find(v => v.available) || vs[0] || {};
+      out.price = (pick.price ?? j.price) / 100; const ca = pick.compare_at_price ?? j.compare_at_price; out.was = ca && ca > (pick.price ?? j.price) ? ca / 100 : null;
+      out.stock = j.available === false || (vs.length && !vs.some(v => v.available)) ? 'out' : 'in';
+      if (mine.length) out.size_stock = mine.some(v => v.available) ? 'in' : 'out';
+      out.cur = /"currency"\s*:\s*"([A-Z]{3})"/.exec(html)?.[1] || null;
+      return out;
+    } catch (e) {}
+  }
+  // everyone else: schema.org product data, then meta tags
+  const nodes = [];
+  for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) { try { const walk = o => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) return o.forEach(walk); nodes.push(o); if (o['@graph']) walk(o['@graph']); }; walk(JSON.parse(m[1].trim())); } catch (e) {} }
+  const isP = n => [].concat(n['@type'] || []).some(t => /^(Product|ProductGroup)$/i.test(t));
+  const prod = nodes.find(isP);
+  if (prod) {
+    const offs = o => [].concat(o || []).flatMap(x => x && x.offers ? offs(x.offers) : x ? [x] : []);
+    const variants = [].concat(prod.hasVariant || []).filter(Boolean);
+    const all = variants.length ? variants.flatMap(v => offs(v.offers).map(o => ({ o, label: [v.size, v.name, v.sku, o.name, o.sku].filter(Boolean).join(' / ') }))) : offs(prod.offers).map(o => ({ o, label: [o.size, o.name, o.sku, o.itemOffered && o.itemOffered.size].filter(Boolean).join(' / ') }));
+    const mine = all.filter(x => sizeIs(x.label, size) || (x.o.itemOffered && sizeIs(x.o.itemOffered.size, size)));
+    const first = (mine.find(x => AV(x.o.availability) === 'in') || mine[0] || all.find(x => AV(x.o.availability) === 'in') || all[0] || {}).o || {};
+    out.price = num(first.price ?? first.lowPrice ?? (first.priceSpecification && [].concat(first.priceSpecification)[0].price));
+    const list = [].concat(first.priceSpecification || []).find(ps => /ListPrice|StrikethroughPrice|MSRP/i.test(ps.priceType || ''));
+    if (list && num(list.price) > out.price) out.was = num(list.price);
+    out.cur = first.priceCurrency || null;
+    const avs = all.map(x => AV(x.o.availability)).filter(Boolean);
+    out.stock = avs.length ? (avs.includes('in') ? 'in' : 'out') : null;
+    const mav = mine.map(x => AV(x.o.availability)).filter(Boolean); if (mav.length) out.size_stock = mav.includes('in') ? 'in' : 'out';
+  }
+  if (out.price == null) { const t = /<meta[^>]+(?:product:price:amount|og:price:amount)[^>]*>/i.exec(html); if (t) out.price = num((/content=["']([^"']*)/i.exec(t[0]) || [])[1]); out.cur = out.cur || (/<meta[^>]+(?:product:price:currency|og:price:currency)[^>]*content=["']([^"']*)/i.exec(html) || [])[1] || null; }
+  if (!out.stock) { const t = /<meta[^>]+(?:product:availability|og:availability)[^>]*content=["']([^"']*)/i.exec(html); if (t) out.stock = AV(t[1].replace(/\s/g, '')) || (/out/i.test(t[1]) ? 'out' : 'in'); }
+  if (out.price == null && !out.stock) out.err = 'no data';
+  return out;
+}
+const money = (n, cur) => n == null ? '' : (!cur || cur === 'USD' ? '$' : cur + ' ') + (Math.round(n * 100) % 100 ? n.toFixed(2) : String(Math.round(n)));
+async function checkOne(env, p, notify) {
+  const DB = env.DB, prev = await DB.prepare('SELECT * FROM watch WHERE id=?').bind(p.id).first();
+  const now = Date.now(), x = await inspect(p.url, p.size).catch(e => ({ err: 'fetch' }));
+  if (x.err && !x.stock) { await DB.prepare('INSERT INTO watch (id,checked,err) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,err=excluded.err').bind(p.id, now, x.err).run(); return { ...(prev || {}), id: p.id, checked: now, err: x.err }; }
+  const price = x.price, low = price == null ? prev?.low ?? null : Math.min(price, prev?.low ?? price), high = price == null ? prev?.high ?? null : Math.max(price, prev?.high ?? price);
+  const st = x.stock === 'gone' ? 'gone' : (p.size && x.size_stock) || x.stock, pst = prev ? (prev.stock === 'gone' ? 'gone' : (p.size && prev.size_stock) || prev.stock) : null;
+  const ev = [];
+  if (prev && prev.checked && !prev.err) {
+    if (st === 'gone' && pst !== 'gone') ev.push('sold out · the listing is gone');
+    else if (st === 'out' && pst === 'in') ev.push(p.size && x.size_stock === 'out' && x.stock === 'in' ? `out of stock in ${p.size}` : 'sold out');
+    else if (st === 'in' && (pst === 'out' || pst === 'gone')) ev.push('back in stock' + (p.size && x.size_stock ? ` in ${p.size}` : ''));
+    if (price != null && prev.price != null) {
+      const onSale = x.was && x.was > price, wasSale = prev.was && prev.was > prev.price;
+      if (prev.low != null && price < prev.low - 0.004) ev.push(`lowest price yet: ${money(price, x.cur)}, was ${money(prev.price, x.cur)}`);
+      else if (onSale && !wasSale) ev.push(`on sale: ${money(price, x.cur)}, was ${money(x.was, x.cur)} (−${Math.round((1 - price / x.was) * 100)}%)`);
+      else if (price < prev.price - 0.004) ev.push(`price drop: ${money(price, x.cur)}, was ${money(prev.price, x.cur)}`);
+    }
+  }
+  const evText = ev.join(' · ') || null;
+  await DB.prepare(`INSERT INTO watch (id,price,was,cur,low,high,stock,size_stock,ev,evt,checked,err) VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL)
+    ON CONFLICT(id) DO UPDATE SET price=excluded.price,was=excluded.was,cur=excluded.cur,low=excluded.low,high=excluded.high,stock=excluded.stock,size_stock=excluded.size_stock,
+    ev=COALESCE(excluded.ev,watch.ev),evt=COALESCE(excluded.evt,watch.evt),checked=excluded.checked,err=NULL`)
+    .bind(p.id, price, x.was, x.cur, low, high, x.stock, x.size_stock, evText, evText ? now : null, now).run();
+  if (price != null && (!prev || prev.price !== price)) await DB.prepare('INSERT INTO hist (id,t,price) VALUES (?,?,?)').bind(p.id, now, price).run();
+  if (evText && notify) await pushAll(env, { title: 'advl closet · ' + ev[0].split(':')[0], body: `${p.name}: ${evText}${p.shop ? ' at ' + p.shop : ''}`, url: '/closet/#wish' });
+  return await DB.prepare('SELECT * FROM watch WHERE id=?').bind(p.id).first();
+}
+/* each hour: the wishlist links not checked in the last 6 hours, a few at a time */
+async function watchAll(env) {
+  await schema(env);
+  const rows = (await env.DB.prepare(`SELECT p.* FROM pieces p LEFT JOIN watch w ON w.id=p.id WHERE p.sec='wish' AND p.url IS NOT NULL AND p.url != '' AND (w.checked IS NULL OR w.checked < ?) ORDER BY COALESCE(w.checked,0) LIMIT 8`).bind(Date.now() - 6 * 36e5 + 6e5).all()).results;
+  for (const p of rows) await checkOne(env, p, true).catch(() => {});
 }
 
 /* ---------- Web Push (VAPID, RFC 8291 aes128gcm), keys made on first use and kept in D1 ---------- */
