@@ -203,11 +203,14 @@ async function closet(request, env, url) {
   if (path === 'describe' && M === 'POST') {  // words → a sketch, wireframe or render → a cut-out PNG
     const b = await body(), text = String(b.text || '').trim().slice(0, 400), style = STYLES[b.style] ? b.style : 'sketch';
     if (!text) return J({ error: 'text' }, 400);
-    if (!env.AI) return J({ error: 'ai' }, 503);
+    if (!env.AI) return J({ error: 'ai', detail: 'the AI binding is missing' }, 503);
     let out; try { out = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: STYLES[style](text), steps: 6, seed: Math.floor(Math.random() * 1e6) }); }
     catch (e) { return J({ error: 'ai', detail: String(e.message || e).slice(0, 200) }, 502); }
-    if (!out || !out.image) return J({ error: 'ai' }, 502);
-    return J(await keepCut(env, 'p/g' + rid(8), unb64u(out.image.replace(/\+/g, '-').replace(/\//g, '_')).buffer, 'image/jpeg'));
+    if (!out || !out.image) return J({ error: 'ai', detail: 'no image came back' }, 502);
+    // decode natively (a data: URL) rather than byte by byte, to stay inside the Worker's CPU time
+    const jpg = await (await fetch('data:image/jpeg;base64,' + out.image)).arrayBuffer();
+    try { return J(await keepCut(env, 'p/g' + rid(8), jpg, 'image/jpeg')); }
+    catch (e) { return J({ error: 'store', detail: String(e.message || e).slice(0, 200) }, 500); }
   }
   if (path === 'push/key') return J({ key: (await vapid(env)).pub });
   if (path === 'push/sub' && M === 'POST') {

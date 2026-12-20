@@ -304,17 +304,17 @@ async function describe() {
   const styles = ['sketch', 'wireframe', 'render'];
   $('#dgo').disabled = true; $('#dmsg').textContent = 'Drawing… about 10 seconds.';
   $('#dopts').innerHTML = styles.map(st => `<button class="op" type="button" data-st="${st}" disabled><span class="bx"><span class="spin"></span></span>${st}</button>`).join('');
-  draft._gen = draft._gen || [];
+  draft._gen = draft._gen || []; const why = [];
   await Promise.all(styles.map(async st => {
     const b = $(`#dopts [data-st="${st}"]`);
     try { const r = await post('describe', { text, style: st }); await ensureCut(r.key, r); draft._gen.push(r.key);
       b.dataset.key = r.key; b.disabled = false; b.querySelector('.bx').innerHTML = `<img class="ph" src="/api/closet/photo/${esc(r.key.slice(2))}?v=${Date.now()}" alt="${st} of ${esc(text)}">`;
       b.onclick = () => { $('#dopts').querySelectorAll('.op').forEach(x => x.classList.toggle('on', x === b)); draft.photo = r.key; delete draft._blob; draft._img = null;
         $('#prev').innerHTML = b.querySelector('.bx').innerHTML; if (!$('#name').value) $('#name').value = text.split(',')[0].slice(0, 60); };
-    } catch (e) { b.querySelector('.bx').innerHTML = '<span class="sub">didn’t work</span>'; }
+    } catch (e) { why.push(e.status ? e.status + ' ' + (e.message || '') + (e.d && e.d.detail ? ': ' + e.d.detail : '') : String(e.message || e)); b.querySelector('.bx').innerHTML = '<span class="sub">didn’t work</span>'; }
   }));
   $('#dgo').disabled = false; $('#dgo').textContent = 'make new ones';
-  $('#dmsg').textContent = $('#dopts [data-key]') ? 'Tap the one you want. It’s saved as a cut-out PNG.' : 'Couldn’t draw it right now. Try again in a minute.';
+  $('#dmsg').textContent = $('#dopts [data-key]') ? 'Tap the one you want. It’s saved as a cut-out PNG.' : 'Couldn’t draw it right now. Try again in a minute.' + (why.length ? ' (' + why[0] + ')' : '');
 }
 function chooser(title, list, multi, done, current = []) {
   const sel = new Set(current);
