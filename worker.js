@@ -204,7 +204,7 @@ async function closet(request, env, url) {
     const b = await body(), text = String(b.text || '').trim().slice(0, 400), style = STYLES[b.style] ? b.style : 'sketch';
     if (!text) return J({ error: 'text' }, 400);
     if (!env.AI) return J({ error: 'ai', detail: 'the AI binding is missing' }, 503);
-    let out; try { out = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: STYLES[style](text), steps: 6, seed: Math.floor(Math.random() * 1e6) }); }
+    let out; try { out = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: STYLES[style](text), steps: 6 }); }
     catch (e) { return J({ error: 'ai', detail: String(e.message || e).slice(0, 200) }, 502); }
     if (!out || !out.image) return J({ error: 'ai', detail: 'no image came back' }, 502);
     // decode natively (a data: URL) rather than byte by byte, to stay inside the Worker's CPU time
