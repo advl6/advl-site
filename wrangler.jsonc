@@ -1,6 +1,7 @@
 {
   // Cloudflare Worker that serves the static site in ./public.
-  // worker.js only handles /img/og/card.jpg (a random business card for link previews); all other requests are plain static files.
+  // worker.js handles /img/og/card.jpg (a random business card for link previews) and /api/closet/* (advl closet, Ariana's private closet app);
+  // all other requests are plain static files. The closet keeps its data in D1 (DB) and photos in R2 (PHOTOS); a cron sends the morning check-in.
   "name": "advl-site",
   "main": "worker.js",
   "compatibility_date": "2026-10-01",
@@ -8,6 +9,16 @@
     "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/img/og/card.jpg"]
+    "run_worker_first": ["/img/og/card.jpg", "/api/*"]
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "advl-closet", "database_id": "de807081-90cd-4962-9042-5bc6e9cd8fb4" }
+  ],
+  "r2_buckets": [
+    { "binding": "PHOTOS", "bucket_name": "advl-closet-photos" }
+  ],
+  "triggers": {
+    // 8:00 am Pacific in winter (16:00 UTC), 9:00 am in summer
+    "crons": ["0 16 * * *"]
   }
 }
