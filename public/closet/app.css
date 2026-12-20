@@ -137,3 +137,10 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 
 .chk{display:flex;align-items:center;gap:8px;font-size:14px;margin:-2px 0 10px}.chk input{width:18px;height:18px;accent-color:var(--acc)}
 .chk[hidden]{display:none}
+
+.imp{display:flex;flex-direction:column;gap:2px;margin-bottom:12px}
+.ir{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.ir input[type=checkbox]{width:20px;height:20px;flex:none;accent-color:var(--acc)}
+.ir .ar{width:52px;height:52px;flex:none;display:flex;align-items:center;justify-content:center}
+.ir .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.ir b{font-weight:600;font-size:14px}
+.ir select{align-self:flex-start;font-size:13px;padding:3px 8px;border-radius:999px;border:1px solid var(--line);background:var(--tile)}
