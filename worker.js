@@ -254,20 +254,28 @@ async function closet(request, env, url) {
     if (!g.spec && !g.type) return J({ error: 'text' }, 400);
     if (!env.AI) return J({ error: 'ai', detail: 'the AI binding is missing' }, 503);
     const st = dstyleOf(b.dstyle || (await prefs(env)).dstyle), check = b.check == null ? st.check : !!b.check;
-    let jpg = null, tries = 0, checked = null, last = '';
+    let jpg = null, mime = 'image/jpeg', tries = 0, checked = null, last = '';
     while (tries < (check ? 3 : 1)) {
       tries++;
-      let out; try { out = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: STYLES[style](g, st), steps: 8 }); }
-      catch (e) { last = String(e.message || e).slice(0, 200); continue; }
-      if (!out || !out.image) { last = 'no image came back'; continue; }
-      // decode natively (a data: URL) rather than byte by byte, to stay inside the Worker's CPU time
-      jpg = await (await fetch('data:image/jpeg;base64,' + out.image)).arrayBuffer();
+      const tpl = await template(env, g, style);
+      if (tpl) {   // a shape with a drawn template (barrel): picture-to-picture from that outline, so the shape holds
+        try { const o = await env.AI.run('@cf/runwayml/stable-diffusion-v1-5-img2img', { prompt: shortP(style, g, st), negative_prompt: 'person, model, body, mannequin, hanger, two garments, top, shirt, text, logo, background scene, shadow', image: [...new Uint8Array(tpl)], strength: style === 'render' ? 0.62 : 0.72, num_steps: 20, guidance: 7.5 });
+          jpg = await new Response(o).arrayBuffer(); mime = 'image/png'; }
+        catch (e) { last = String(e.message || e).slice(0, 200); jpg = null; }
+      }
+      if (!jpg || !tpl) {
+        let out; try { out = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: STYLES[style](g, st), steps: 8 }); }
+        catch (e) { last = String(e.message || e).slice(0, 200); continue; }
+        if (!out || !out.image) { last = 'no image came back'; continue; }
+        // decode natively (a data: URL) rather than byte by byte, to stay inside the Worker's CPU time
+        jpg = await (await fetch('data:image/jpeg;base64,' + out.image)).arrayBuffer(); mime = 'image/jpeg';
+      }
       if (!check) break;
       checked = await looksRight(env, jpg, g);
       if (checked !== false) break;   // true, or null when the checker couldn't answer
     }
     if (!jpg) return J({ error: 'ai', detail: last || 'no image came back' }, 502);
-    try { return J({ ...(await keepCut(env, 'p/g' + rid(8), jpg, 'image/jpeg')), tries, checked }); }
+    try { return J({ ...(await keepCut(env, 'p/g' + rid(8), jpg, mime)), tries, checked }); }
     catch (e) { return J({ error: 'store', detail: String(e.message || e).slice(0, 200) }, 500); }
   }
   if (path === 'prefs' && M === 'POST') {
@@ -406,8 +414,19 @@ function dstyleOf(o) { o = o || {}; return {
   lines: ['fine', 'bold', 'shaded'].includes(o.lines) ? o.lines : DSTYLE.lines, wire: WIRES[o.wire] ? o.wire : DSTYLE.wire,
   light: ['studio', 'daylight'].includes(o.light) ? o.light : DSTYLE.light, check: o.check == null ? DSTYLE.check : !!o.check }; }
 const PAIR = /\b(trousers|pants|jeans|shorts|leggings|chinos|slacks|shoes|boots|loafers|sneakers|heels|sandals|flats|mules|clogs|trainers|socks|gloves|earrings|sunglasses|glasses)$/i;
-const garment = g => { const t = g.type || 'garment', pair = PAIR.test(t), head = [g.colour, g.shape, t].filter(Boolean).join(' ');
-  return `${pair ? 'one pair of' : 'one single'} ${head}${g.spec ? ` (${g.spec})` : ''}${g.colour ? `, the ${t} ${pair ? 'are' : 'is'} ${g.colour}` : ''}`; };
+const SHADES = { black: 'soft black (#1E1E1C)', white: 'warm white (#FBF8F1)', cream: 'cream (#EADFC8)', brown: 'dark chocolate brown (#6B4A33)', camel: 'camel tan (#B98A5A)', olive: 'deep olive green (#5F7300)', navy: 'dark navy blue (#27314F)', grey: 'mid grey (#8A8D8F)', 'denim blue': 'faded denim blue (#5B7FA8)', red: 'deep brick red (#A3262A)', pink: 'soft pink (#E7A3B8)', magenta: 'magenta (#B8128F)' };
+const shade = c => SHADES[String(c || '').toLowerCase()] || c;
+/* the image model doesn't know most silhouette names, so each shape chip is described, not just named (12/21) */
+const SHAPEW = { 'barrel leg': 'barrel leg: legs fuller through the thigh and knee, easing in to a narrower cropped ankle, legs close together',
+  'wide leg': 'wide straight legs, wide from hip to hem', 'straight leg': 'straight legs, the same width from thigh to hem', tapered: 'legs that narrow gradually from the thigh to a slim ankle',
+  flared: 'fitted through the thigh and knee, flaring out wide from the knee to the hem', skinny: 'tight legs that follow the body to the ankle',
+  'a-line skirt': 'A-line skirt, fitted at the waist and widening evenly to the hem', 'pencil skirt': 'narrow straight pencil skirt to the knee', 'slip skirt': 'bias-cut slip skirt that falls straight and fluid', 'pleated skirt': 'skirt with even knife pleats all around',
+  fitted: 'fitted close to the body', relaxed: 'relaxed, easy fit', boxy: 'boxy, square and straight with dropped shoulders', cropped: 'cropped short above the waist', oversized: 'oversized, long and roomy',
+  tailored: 'tailored, structured shoulders and a defined waist', longline: 'long line, below the knee', wrap: 'wrap front with a tie at the waist',
+  slip: 'slip dress, thin straps and a fluid bias cut', 'a-line': 'A-line, fitted at the top and widening to the hem', bodycon: 'close-fitting, following the body', shift: 'straight shift, falling straight from the shoulders', maxi: 'long to the ankle' };
+const shapeW = v => SHAPEW[String(v || '').toLowerCase()] || v;
+const garment = g => { const t = g.type || 'garment', pair = PAIR.test(t), head = [g.colour && shade(g.colour), t].filter(Boolean).join(' ');
+  return `${pair ? 'one pair of' : 'one single'} ${head}${g.shape ? `, ${shapeW(g.shape)}` : ''}${g.spec ? ` (${g.spec})` : ''}${g.colour ? `, the ${t} ${pair ? 'are' : 'is'} ${shade(g.colour)}` : ''}`; };
 const VIEW = { front: 'seen straight from the front', back: 'seen straight from the back', 'flat lay': 'laid out flat, seen from directly above' };
 const SHOWN = st => st.shown === 'form' ? 'displayed on a plain white dress form' : 'floating on its own, isolated product cut-out';
 const ALONE = ', centred with the whole garment in frame, the only object in the picture, on a plain pure white background';
@@ -416,14 +435,26 @@ const STYLES = {
   wireframe: (g, st) => `3D wireframe mesh of ${garment(g)}, ${VIEW[st.view]}, thin ${WIRES[st.wire]} (${st.wire}) polygon lines and a quad grid following the garment's form, see-through surfaces, technical CAD wireframe render, ${SHOWN(st)}${ALONE}`,
   render: (g, st) => `photorealistic studio product photo of ${garment(g)}, ${VIEW[st.view]}, true colour and fabric texture, ${st.light === 'daylight' ? 'warm soft daylight' : 'soft even studio light'}, ${st.shown === 'form' ? 'displayed on a plain white dress form' : 'floating as a hollow 3D garment shape, e-commerce cut-out style'}${ALONE}`
 };
+/* Stable Diffusion reads only ~75 words, so the template drawings get a short prompt: style first, then colour and garment */
+const shortP = (style, g, st) => { const t = `${g.colour ? shade(g.colour) + ' ' : ''}barrel leg ${g.type || 'trousers'}`;
+  return style === 'sketch' ? `technical fashion flat sketch, ${st.lines === 'bold' ? 'bold' : 'fine'} black ink lines on white, ${t}, front view, clean line drawing`
+    : style === 'wireframe' ? `3D wireframe mesh, thin ${WIRES[st.wire]} polygon lines, quad grid, ${t}, front view, white background, CAD render`
+    : `photorealistic product photo, ${t}, ${st.light === 'daylight' ? 'warm daylight' : 'soft studio light'}, fabric texture, front view, plain white background`; };
+/* drawn shape templates (public/closet/shape/): barrel trousers, Ariana's outline of 12/21. Line drawing for sketch and wireframe, filled in her colour for the render */
+async function template(env, g, style) {
+  if (!/barrel/i.test(g.shape || '') || /skirt|dress|top|shirt|coat|jacket/i.test(g.type || '') || !env.ASSETS) return null;
+  const c = String(g.colour || '').toLowerCase().replace(/\s+/g, '-');
+  const file = style === 'render' ? (SHADES[String(g.colour || '').toLowerCase()] ? `barrel-${c}.png` : 'barrel.png') : 'barrel-line.png';
+  try { const r = await env.ASSETS.fetch(new Request('https://advl.studio/closet/shape/' + file)); return r.ok ? await r.arrayBuffer() : null; } catch (e) { return null; }
+}
 /* check a drawing before showing it: one garment, the right type, the right colour, nothing else in the picture. true / false, or null when the checker can't answer */
 async function looksRight(env, jpg, g) {
   try {
-    const q = `Look at this picture and answer each question with yes or no, in order, separated by spaces, nothing else. 1. Is there exactly one piece of clothing? 2. Is it ${g.type ? 'a ' + g.type : 'a single garment'}? 3. Is its main colour ${g.colour || 'any colour'}? 4. Is there a person, a hanger, or a second piece of clothing?`;
+    const q = `Look at this picture and answer each question with yes or no, in order, separated by spaces, nothing else. 1. Is there exactly one piece of clothing? 2. Is it ${g.type ? 'a ' + g.type : 'a single garment'}? 3. Is its main colour ${g.colour ? shade(g.colour) : 'any colour'}? 4. Is there a person, a hanger, or a second piece of clothing?${/barrel/i.test(g.shape || '') ? ' 5. Are the legs fuller at the thigh and knee and narrower at the ankle?' : ''}`;
     const r = await env.AI.run('@cf/llava-hf/llava-1.5-7b-hf', { image: [...new Uint8Array(jpg)], prompt: q, max_tokens: 24 });
     const a = String(r && (r.description || r.response) || '').toLowerCase().match(/\b(yes|no)\b/g);
     if (!a || a.length < 4) return null;
-    return a[0] === 'yes' && a[1] === 'yes' && (a[2] === 'yes' || !g.colour) && a[3] === 'no';
+    return a[0] === 'yes' && a[1] === 'yes' && (a[2] === 'yes' || !g.colour) && a[3] === 'no' && (a.length < 5 || a[4] === 'yes');
   } catch (e) { return null; }
 }
 
