@@ -423,6 +423,9 @@ function settings() {
     <p class="sub" style="margin:4px 0 12px">Asks about yesterday’s outfit at this time each day.</p>
     <div class="nt"><span>wishlist alerts</span><select id="wmode"><option value="now"${pr.wishAt === 'now' ? ' selected' : ''}>right away</option><option value="at"${pr.wishAt !== 'now' ? ' selected' : ''}>once a day at</option></select><input type="time" id="wtime" step="900" value="${pr.wishAt === 'now' ? '18:00' : pr.wishAt}" ${pr.wishAt === 'now' ? 'hidden' : ''}></div>
     <p class="sub" style="margin:4px 0 0" id="ntmsg">Price, sale and stock alerts. Times are rounded to the quarter hour.</p>
+    <p class="k" style="margin:18px 0 6px">// home screen widget</p>
+    <label class="chk" style="margin:0"><input type="checkbox" id="feedon" ${pr.feed ? 'checked' : ''}> share with the widget</label>
+    <p class="sub" style="margin:4px 0 0" id="fdmsg">Lets the Home Screen widget show today’s outfit and your wishlist prices, and tick “wearing it”. The widget can’t sign in, so while this is on anyone who has the widget’s web address can see those too. Your closet, photos and outfits stay private.</p>
     <p class="k" style="margin:18px 0 6px">// your photo for try on</p>
     <p class="sub" style="margin-bottom:8px">A full-length photo of you, standing straight, arms a little out.</p>
     <label class="big" style="display:block;text-align:center">${S.d.me ? 'change photo' : '+ add your photo'}<input id="mefile" type="file" accept="image/*" hidden></label>
@@ -437,6 +440,7 @@ function settings() {
     try { const r = await post('prefs', { morningOn: $('#mon').checked, morning: $('#mtime').value, wishAt: wm === 'now' ? 'now' : $('#wtime').value }); S.d.prefs = r.prefs; $('#ntmsg').textContent = 'Saved.'; }
     catch (e) { $('#ntmsg').textContent = 'Couldn’t save. Try again.'; }
   };
+  $('#feedon').onchange = async () => { try { const r = await post('prefs', { feed: $('#feedon').checked }); S.d.prefs = r.prefs; $('#fdmsg').textContent = r.prefs.feed ? 'On. The widget can show today’s outfit and wishlist.' : 'Off. The widget shows nothing.'; } catch (e) { $('#fdmsg').textContent = 'Couldn’t save. Try again.'; } };
   ['mon', 'mtime', 'wmode', 'wtime'].forEach(id => $('#' + id) && ($('#' + id).onchange = savePrefs));
   $('#mefile').onchange = async e => { const f = e.target.files[0]; if (!f) return; draft = {}; await takePhotoTo(f); };
   $('#signout').onclick = async () => { await post('logout'); close(); gate('login'); };

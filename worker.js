@@ -122,6 +122,8 @@ async function closet(request, env, url) {
   }
   if (path === 'logout' && M === 'POST') return J({ ok: true }, 200, { 'set-cookie': 'cs=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' });
 
+  if (path === 'feed' || path.startsWith('feed/')) return feed(request, env, path, M, body);
+
   if (!(await signedIn(request, env))) return J({ error: 'signin' }, 401);
   const DB = env.DB;
 
@@ -259,7 +261,7 @@ async function closet(request, env, url) {
   }
   if (path === 'prefs' && M === 'POST') {
     const b = await body(), cur = await prefs(env), t = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? v : null;
-    const next = { morning: t(b.morning) || cur.morning, morningOn: b.morningOn == null ? cur.morningOn : !!b.morningOn, wishAt: b.wishAt === 'now' ? 'now' : t(b.wishAt) || cur.wishAt };
+    const next = { morning: t(b.morning) || cur.morning, morningOn: b.morningOn == null ? cur.morningOn : !!b.morningOn, wishAt: b.wishAt === 'now' ? 'now' : t(b.wishAt) || cur.wishAt, feed: b.feed == null ? cur.feed : !!b.feed };
     await kvSet(env, 'prefs', JSON.stringify(next)); return J({ prefs: next });
   }
   if (path === 'push/key') return J({ key: (await vapid(env)).pub });
@@ -447,7 +449,42 @@ async function pushAll(env, payload) {
 }
 /* each morning (cron in wrangler.jsonc): ask about yesterday's planned outfit, or what she wore if nothing was planned */
 /* notification times (settings ⋯): kept in kv 'prefs'; times are HH:MM in Los Angeles, checked every 15 minutes */
-const PREFS = { morning: '08:00', morningOn: true, wishAt: 'now' };
+const PREFS = { morning: '08:00', morningOn: true, wishAt: 'now', feed: false };
+
+/* the Home Screen widget's feed (12/20, Ariana): read-only, no sign-in (a widget can't sign in), and only while she has it on in settings.
+   It carries today's planned outfit (names, categories, cut-outs), whether she marked it worn, and the wishlist with live prices
+   against the usual price (the average of the last 120 days of checks). The one write: wearing today's outfit, yes or no. */
+async function feed(request, env, path, M, body) {
+  if (!(await prefs(env)).feed) return J({ error: 'off' }, 404);
+  const DB = env.DB, today = day(), p = await DB.prepare('SELECT * FROM plan WHERE day=?').bind(today).first();
+  const o = p && p.outfit ? await DB.prepare('SELECT * FROM outfits WHERE id=?').bind(p.outfit).first() : null;
+  const ids = o ? JSON.parse(o.pieces || '[]').map(String) : [];
+  let m;
+  if ((m = /^feed\/img\/([\w-]+)$/.exec(path)) && M === 'GET') {   // only the cut-outs of today's outfit
+    if (!ids.includes(m[1])) return J({ error: 'no' }, 404);
+    const obj = await env.PHOTOS.get('p/' + m[1]); if (!obj) return J({ error: 'no' }, 404);
+    return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType || 'image/png', 'cache-control': 'public, max-age=3600' } });
+  }
+  if (path === 'feed/wore' && M === 'POST') {
+    const b = await body(), how = b.how === 'no' ? 'no' : 'yes';
+    if (!o) return J({ error: 'no outfit' }, 404);
+    const q = [DB.prepare('UPDATE plan SET worn=? WHERE day=?').bind(how, today)];
+    for (const id of ids.slice(0, 20)) q.push(how === 'yes' ? DB.prepare('INSERT OR IGNORE INTO wash (id,since) VALUES (?,?)').bind(id, today) : DB.prepare('DELETE FROM wash WHERE id=? AND since=?').bind(id, today));
+    await DB.batch(q); return J({ ok: true, worn: how });
+  }
+  if (path !== 'feed' || M !== 'GET') return J({ error: 'no' }, 404);
+  const pieces = ids.length ? (await DB.prepare(`SELECT id,name,cat,photo FROM pieces WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all()).results : [];
+  const [wi, wa, hi] = await DB.batch([DB.prepare(`SELECT id,name,shop,price,url FROM pieces WHERE sec='wish' ORDER BY created DESC LIMIT 40`), DB.prepare('SELECT id,price,cur,stock,ev FROM watch'),
+    DB.prepare('SELECT id,price FROM hist WHERE t > ?').bind(Date.now() - 120 * 864e5)]);
+  const w = Object.fromEntries(wa.results.map(r => [r.id, r])), avg = {};
+  for (const r of hi.results) if (r.price > 0) { const a = avg[r.id] = avg[r.id] || [0, 0]; a[0] += r.price; a[1]++; }
+  const wish = wi.results.map(x => {
+    const cur = w[x.id] && w[x.id].price > 0 ? w[x.id].price : parseFloat(String(x.price || '').replace(/[^\d.]/g, '')) || null;
+    const a = avg[x.id], usual = a && a[1] > 1 ? a[0] / a[1] : null, pct = cur && usual ? Math.round((cur - usual) / usual * 100) : 0;
+    return { id: x.id, name: x.name, shop: x.shop || '', price: cur, cur: (w[x.id] && w[x.id].cur) || 'USD', usual: usual && Math.round(usual * 100) / 100, pct, trend: pct <= -3 ? 'dn' : pct >= 3 ? 'up' : 'eq', stock: (w[x.id] && w[x.id].stock) || null, url: /^https:\/\//.test(x.url || '') ? x.url : null };
+  }).sort((a, b) => (a.trend === 'eq') - (b.trend === 'eq')).slice(0, 12);
+  return J({ day: today, outfit: o ? { name: o.name, worn: p.worn || null, pieces: ids.map(id => pieces.find(x => x.id === id)).filter(Boolean).map(x => ({ name: x.name, cat: x.cat, img: x.photo ? '/api/closet/feed/img/' + x.id : null })) } : null, wish });
+}
 async function prefs(env) { try { return { ...PREFS, ...JSON.parse(await kvGet(env, 'prefs') || '{}') }; } catch (e) { return { ...PREFS }; } }
 const hhmm = () => new Intl.DateTimeFormat('en-GB', { timeZone: ZONE, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
 const mins = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
