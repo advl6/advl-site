@@ -20,6 +20,6 @@ function walk(o) {
 document.querySelectorAll('script[type="application/ld+json"]').forEach(function (s) { try { walk(JSON.parse(s.textContent)); } catch (e) {} });
 [].slice.call(document.images).forEach(function (i) { var r = i.getBoundingClientRect(), w = i.naturalWidth || r.width; if (w >= 500 && (i.naturalHeight || r.height) >= 500) imgs.push(i.currentSrc || i.src); });
 var seen = {}; d.images = [];
-imgs.forEach(function (u) { try { u = new URL(u, location.href).href; } catch (e) { return; } var k = u.split('?')[0]; if (!/^https:/.test(u) || seen[k] || d.images.length >= 12) return; seen[k] = 1; d.images.push(u); });
-d.image = d.image ? (function () { try { return new URL(d.image, location.href).href; } catch (e) { return d.images[0] || ''; } })() : (d.images[0] || '');
+imgs.forEach(function (u) { try { u = new URL(u, location.href).href.replace(/^http:/, 'https:'); } catch (e) { return; } var k = u.split('?')[0]; if (!/^https:/.test(u) || seen[k] || d.images.length >= 12) return; seen[k] = 1; d.images.push(u); });
+d.image = d.image ? (function () { try { return new URL(d.image, location.href).href.replace(/^http:/, 'https:'); } catch (e) { return d.images[0] || ''; } })() : (d.images[0] || '');
 completion('https://advl.studio/closet/#share=' + encodeURIComponent(JSON.stringify(d)));

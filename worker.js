@@ -338,6 +338,8 @@ async function share(env, b) {
   let u; try { u = new URL(String(b.url || '')); } catch (e) { return { error: 'url' }; }
   if (u.protocol !== 'https:') return { error: 'url' };
   const base = u.origin + u.pathname.replace(/\/$/, ''), DB = env.DB;
+  const up = x => String(x || '').replace(/^http:\/\//i, 'https://').replace(/^\/\//, 'https://');   // many shops (Shopify) list their og:image as http://
+  b.image = up(b.image); if (Array.isArray(b.images)) b.images = b.images.map(up);
   const images = (Array.isArray(b.images) ? b.images : []).map(String).filter(x => /^https:\/\//.test(x) && x.length < 1500).slice(0, 12);
   const c = cleanListing(String(b.title || '').slice(0, 300), String(b.shop || '').slice(0, 80), u.hostname);
   const avail = /outofstock|soldout|discontinued/i.test(b.avail || '') ? 'out' : /instock|limitedavailability|preorder|backorder/i.test(b.avail || '') ? 'in' : null;
