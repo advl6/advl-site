@@ -21,7 +21,7 @@
   "ai": { "binding": "AI" },
   "images": { "binding": "IMAGES" },
   "triggers": {
-    // hourly: the morning check-in runs at 8 am Pacific, and a few wishlist links are checked each hour
-    "crons": ["0 * * * *"]
+    // every 15 minutes: notifications at the times set in the app (settings ⋯); wishlist links are checked hourly
+    "crons": ["*/15 * * * *"]
   }
 }

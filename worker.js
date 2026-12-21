@@ -27,9 +27,14 @@ export default {
     return env.ASSETS.fetch(request);
   },
   async scheduled(event, env, ctx) {
-    // hourly: the morning check-in at 8 am Pacific (summer and winter), and a few wishlist links each hour
-    const h = +new Intl.DateTimeFormat('en-US', { timeZone: ZONE, hour: 'numeric', hour12: false }).format(new Date());
-    ctx.waitUntil((async () => { if (h === 8) await morning(env).catch(() => {}); await watchAll(env).catch(() => {}); })());
+    // every 15 minutes: the check-in and the wishlist round-up at the times she set (settings ⋯), and a few wishlist links each hour
+    ctx.waitUntil((async () => {
+      await schema(env);
+      const pr = await prefs(env), now = hhmm(), today = day();
+      if (pr.morningOn && due(pr.morning, now) && (await kvGet(env, 'sent_morning')) !== today) { await kvSet(env, 'sent_morning', today); await morning(env).catch(() => {}); }
+      if (pr.wishAt !== 'now' && due(pr.wishAt, now) && (await kvGet(env, 'sent_wish')) !== today) { await kvSet(env, 'sent_wish', today); await wishRoundup(env).catch(() => {}); }
+      if (+now.slice(3) < 15) await watchAll(env).catch(() => {});
+    })());
   }
 };
 
@@ -126,7 +131,7 @@ async function closet(request, env, url) {
       DB.prepare('SELECT * FROM plan WHERE day >= ? AND day <= ?').bind(day(Date.now(), -14), day(Date.now(), 21)), DB.prepare('SELECT COUNT(*) AS n FROM subs'),
       DB.prepare('SELECT * FROM watch'), DB.prepare('SELECT id,t,price FROM hist WHERE t > ? ORDER BY t').bind(Date.now() - 120 * 864e5)]);
     const hist = {}; for (const r of hi.results) (hist[r.id] = hist[r.id] || []).push([r.t, r.price]);
-    return J({ pieces: p.results, wash: w.results, outfits: o.results.map(x => ({ ...x, pieces: JSON.parse(x.pieces || '[]'), fit: JSON.parse(x.fit || '{}') })), plan: pl.results, subs: s.results[0].n, today: day(), me: await kvGet(env, 'me_photo'),
+    return J({ pieces: p.results, wash: w.results, outfits: o.results.map(x => ({ ...x, pieces: JSON.parse(x.pieces || '[]'), fit: JSON.parse(x.fit || '{}') })), plan: pl.results, subs: s.results[0].n, today: day(), me: await kvGet(env, 'me_photo'), prefs: await prefs(env),
       watch: Object.fromEntries(wa.results.map(r => [r.id, r])), hist });
   }
   if (path === 'piece' && M === 'POST') {
@@ -251,6 +256,11 @@ async function closet(request, env, url) {
     const jpg = await (await fetch('data:image/jpeg;base64,' + out.image)).arrayBuffer();
     try { return J(await keepCut(env, 'p/g' + rid(8), jpg, 'image/jpeg')); }
     catch (e) { return J({ error: 'store', detail: String(e.message || e).slice(0, 200) }, 500); }
+  }
+  if (path === 'prefs' && M === 'POST') {
+    const b = await body(), cur = await prefs(env), t = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? v : null;
+    const next = { morning: t(b.morning) || cur.morning, morningOn: b.morningOn == null ? cur.morningOn : !!b.morningOn, wishAt: b.wishAt === 'now' ? 'now' : t(b.wishAt) || cur.wishAt };
+    await kvSet(env, 'prefs', JSON.stringify(next)); return J({ prefs: next });
   }
   if (path === 'push/key') return J({ key: (await vapid(env)).pub });
   if (path === 'push/sub' && M === 'POST') {
@@ -378,7 +388,11 @@ async function checkOne(env, p, notify) {
     ev=COALESCE(excluded.ev,watch.ev),evt=COALESCE(excluded.evt,watch.evt),checked=excluded.checked,err=NULL`)
     .bind(p.id, price, x.was, x.cur, low, high, x.stock, x.size_stock, evText, evText ? now : null, now).run();
   if (price != null && (!prev || prev.price !== price)) await DB.prepare('INSERT INTO hist (id,t,price) VALUES (?,?,?)').bind(p.id, now, price).run();
-  if (evText && notify) await pushAll(env, { title: 'advl closet · ' + ev[0].split(':')[0], body: `${p.name}: ${evText}${p.shop ? ' at ' + p.shop : ''}`, url: '/closet/#wish' });
+  if (evText && notify) {
+    const line = `${p.name}: ${evText}${p.shop ? ' at ' + p.shop : ''}`;
+    if ((await prefs(env)).wishAt === 'now') await pushAll(env, { title: 'advl closet · ' + ev[0].split(':')[0], body: line, url: '/closet/#wish' });
+    else { const q = JSON.parse(await kvGet(env, 'wish_queue') || '[]'); q.push(line); await kvSet(env, 'wish_queue', JSON.stringify(q.slice(-30))); }
+  }
   return await DB.prepare('SELECT * FROM watch WHERE id=?').bind(p.id).first();
 }
 /* each hour: the wishlist links not checked in the last 6 hours, a few at a time */
@@ -432,6 +446,19 @@ async function pushAll(env, payload) {
   return sent;
 }
 /* each morning (cron in wrangler.jsonc): ask about yesterday's planned outfit, or what she wore if nothing was planned */
+/* notification times (settings ⋯): kept in kv 'prefs'; times are HH:MM in Los Angeles, checked every 15 minutes */
+const PREFS = { morning: '08:00', morningOn: true, wishAt: 'now' };
+async function prefs(env) { try { return { ...PREFS, ...JSON.parse(await kvGet(env, 'prefs') || '{}') }; } catch (e) { return { ...PREFS }; } }
+const hhmm = () => new Intl.DateTimeFormat('en-GB', { timeZone: ZONE, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+const mins = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+const due = (t, now) => /^\d\d:\d\d$/.test(t || '') && mins(now) >= mins(t) && mins(now) < mins(t) + 15;
+/* wishlist alerts held for the round-up time go out together, one notification */
+async function wishRoundup(env) {
+  const q = JSON.parse(await kvGet(env, 'wish_queue') || '[]'); if (!q.length) return;
+  await kvSet(env, 'wish_queue', '[]');
+  const body = q.length === 1 ? q[0] : q.slice(0, 4).join('\n') + (q.length > 4 ? `\n+ ${q.length - 4} more` : '');
+  await pushAll(env, { title: 'advl closet · wishlist', body, url: '/closet/#wish' });
+}
 async function morning(env) {
   await schema(env);
   const y = day(Date.now(), -1), p = await env.DB.prepare('SELECT * FROM plan WHERE day=?').bind(y).first();

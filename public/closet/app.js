@@ -412,11 +412,17 @@ function chooser(title, list, multi, done, current = []) {
   if (multi) $('#cdone').onclick = () => { close(); done([...sel]); }; else $('#cnone').onclick = () => { close(); done(null); };
 }
 function settings() {
+  const pr = S.d.prefs || { morning: '08:00', morningOn: true, wishAt: 'now' };
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   sheet(`<h2>// settings</h2>
     <p class="k" style="margin-bottom:6px">// morning reminder</p>
     ${!standalone ? '<p class="sub" style="margin-bottom:12px">To get the morning “did you wear it?” reminder, add this app to your Home Screen first: tap Share in Safari, then Add to Home Screen, then open it from there.</p>'
-      : `<p class="sub" style="margin-bottom:10px">${S.d.subs ? 'Reminders are on.' : 'Each morning around 8, a notification asks about yesterday’s outfit.'}</p><button class="big p" id="pushon">${S.d.subs ? 'Send a test' : 'Turn on reminders'}</button>`}
+      : `<p class="sub" style="margin-bottom:10px">${S.d.subs ? 'Reminders are on.' : 'Turn them on to get the check-in and wishlist alerts.'}</p><button class="big p" id="pushon">${S.d.subs ? 'Send a test' : 'Turn on reminders'}</button>`}
+    <p class="k" style="margin:18px 0 6px">// notification times</p>
+    <div class="nt"><label class="chk" style="margin:0"><input type="checkbox" id="mon" ${pr.morningOn ? 'checked' : ''}> did you wear it?</label><input type="time" id="mtime" step="900" value="${pr.morning}" ${pr.morningOn ? '' : 'disabled'}></div>
+    <p class="sub" style="margin:4px 0 12px">Asks about yesterday’s outfit at this time each day.</p>
+    <div class="nt"><span>wishlist alerts</span><select id="wmode"><option value="now"${pr.wishAt === 'now' ? ' selected' : ''}>right away</option><option value="at"${pr.wishAt !== 'now' ? ' selected' : ''}>once a day at</option></select><input type="time" id="wtime" step="900" value="${pr.wishAt === 'now' ? '18:00' : pr.wishAt}" ${pr.wishAt === 'now' ? 'hidden' : ''}></div>
+    <p class="sub" style="margin:4px 0 0" id="ntmsg">Price, sale and stock alerts. Times are rounded to the quarter hour.</p>
     <p class="k" style="margin:18px 0 6px">// your photo for try on</p>
     <p class="sub" style="margin-bottom:8px">A full-length photo of you, standing straight, arms a little out.</p>
     <label class="big" style="display:block;text-align:center">${S.d.me ? 'change photo' : '+ add your photo'}<input id="mefile" type="file" accept="image/*" hidden></label>
@@ -426,6 +432,12 @@ function settings() {
     <button class="big" id="signout" style="margin-top:22px">Sign out</button>`);
   $('#impfile').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { importSheet(JSON.parse(await f.text())); } catch (x) { toast('That file isn’t an import file'); } };
   if ($('#pushon')) $('#pushon').onclick = pushOn;
+  const savePrefs = async () => {
+    const wm = $('#wmode').value; $('#wtime').hidden = wm === 'now'; $('#mtime').disabled = !$('#mon').checked;
+    try { const r = await post('prefs', { morningOn: $('#mon').checked, morning: $('#mtime').value, wishAt: wm === 'now' ? 'now' : $('#wtime').value }); S.d.prefs = r.prefs; $('#ntmsg').textContent = 'Saved.'; }
+    catch (e) { $('#ntmsg').textContent = 'Couldn’t save. Try again.'; }
+  };
+  ['mon', 'mtime', 'wmode', 'wtime'].forEach(id => $('#' + id) && ($('#' + id).onchange = savePrefs));
   $('#mefile').onchange = async e => { const f = e.target.files[0]; if (!f) return; draft = {}; await takePhotoTo(f); };
   $('#signout').onclick = async () => { await post('logout'); close(); gate('login'); };
 }

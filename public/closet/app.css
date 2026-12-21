@@ -144,3 +144,6 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .ir .ar{width:52px;height:52px;flex:none;display:flex;align-items:center;justify-content:center}
 .ir .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.ir b{font-weight:600;font-size:14px}
 .ir select{align-self:flex-start;font-size:13px;padding:3px 8px;border-radius:999px;border:1px solid var(--line);background:var(--tile)}
+
+.nt{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.nt>span,.nt .chk{flex:1;font-size:15px}
+.nt input[type=time],.nt select{font:inherit;font-size:15px;padding:7px 10px;border-radius:12px;border:1px solid var(--line);background:var(--tile);color:var(--ink)}
