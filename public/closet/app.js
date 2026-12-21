@@ -359,7 +359,7 @@ function pieceSheet(p, sec) {
 async function pasteImage() {
   try {
     const items = await navigator.clipboard.read();
-    for (const it of items) { const t = it.types.find(x => x.startsWith('image/')); if (t) { await takePhoto(await it.getType(t)); return; } }
+    for (const it of items) { const t = it.types.find(x => x.startsWith('image/')); if (t) { await takePhoto(await it.getType(t)); draft._pasted = true; if ($('#isorow')) $('#isorow').hidden = true; return; } }
     toast('No picture on the clipboard yet');
   } catch (e) { toast('Paste didn’t work here. Save the cut-out to Photos, then use + photo.'); }
 }
@@ -374,7 +374,7 @@ async function takePhoto(file) {
   draft._blob = await new Promise(ok => c.toBlob(ok, type, 0.86)); draft._type = type;
   if (n) draft.color = '#' + [r, gg, b].map(v => Math.round(v / n).toString(16).padStart(2, '0')).join('');
   draft._img = c.toDataURL(type, 0.6); $('#prev').innerHTML = `<img class="ph" src="${draft._img}" alt="">`; delete draft._remote;
-  if ($('#rmrow')) { $('#rmrow').hidden = alpha; $('#isorow').hidden = false; }
+  draft._pasted = false; if ($('#rmrow')) { $('#rmrow').hidden = alpha; $('#isorow').hidden = false; }
 }
 async function savePiece() {
   const v = id => $('#' + id) ? $('#' + id).value.trim() : '';
@@ -394,7 +394,8 @@ async function savePiece() {
       try { const r = await post('cutout', { id, url: remote, keep: !rm }); if (rm) await ensureCut(r.key, r); await post('piece', { ...body, id, photo: r.key }); got = r.key; } catch (e) { $('#perr').textContent = 'Couldn’t fetch that picture. Copy it in Safari and paste it instead.'; }
     }
     const parts = partsFor(body);
-    if (got && rm && parts && (!$('#iso') || $('#iso').checked)) { $('#perr').textContent = 'Finding the ' + body.cat.replace(/s$/, '') + ' in the picture…'; await isolate(got, parts, t => $('#perr').textContent = t).catch(() => {}); }
+    if (got && rm && parts && !draft._pasted && (!$('#iso') || $('#iso').checked))   // a pasted cut-out is already just the piece (Ariana 12/20)
+      { $('#perr').textContent = 'Finding the ' + body.cat.replace(/s$/, '') + ' in the picture…'; await isolate(got, parts, t => $('#perr').textContent = t).catch(() => {}); }
     if (draft._gen) for (const k of draft._gen) if (k !== draft.photo) api('photo/' + k.slice(2), { method: 'DELETE' }).catch(() => {});
     if (sec === 'wish' && body.url) { $('#perr').textContent = 'Checking the price…'; await post('watch/' + id).catch(() => {}); }
     await load(); close(); draw(); toast('Saved');
