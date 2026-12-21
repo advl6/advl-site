@@ -656,7 +656,7 @@ body.cine #levels,body.cine #view,body.cine .wm{display:none}
 }
 
 mark.hl{background:none;color:var(--acc);text-shadow:0 0 12px rgb(207 240 2/.45)}
-.abd,.pjd,.cld{display:none}
+.abd,.pjd,.cld,.uix{display:none}
 @media (min-width:1024px){
   body[data-route=about] #view{position:fixed;inset:0;margin:0;max-width:none;padding:0}
   body[data-route=about] #view>.lvl,body[data-route=about] #view>h1.big,body[data-route=about] #view>.about{display:none}
@@ -696,6 +696,24 @@ mark.hl{background:none;color:var(--acc);text-shadow:0 0 12px rgb(207 240 2/.45)
   .cld-s{position:absolute;left:1008px;top:104px;width:340px;margin:0}
   .cld-s dt{font:400 12px var(--f-mono);color:var(--acc);margin:0 0 8px}
   .cld-s dd{margin:0 0 24px;font-size:14px;line-height:1.65;color:var(--ink);opacity:.92}
+  /* 01 UI/UX, desktop (Ariana's pick C, 12/20): the widget wall. No pane; tabs over a 1440 x 900 board (same board, title, details and corner marks as the closet page);
+     her text in a narrow column on the left, the widgets at real size on the right; each tab brings its own background (06 weather, 13 invites, 04 closet) */
+  #view:has(.uix){position:fixed;inset:0;margin:0;max-width:none;padding:0}
+  #view:has(.uix)>:not(.uix){display:none!important}
+  .uix{display:block;position:absolute;inset:0;overflow:hidden;animation:pjdIn 1.4s ease}
+  .uix-tabs{position:absolute;left:86px;top:78px;display:flex;gap:20px;font:400 11.5px var(--f-mono);white-space:nowrap}
+  .uix-tabs button{all:unset;cursor:pointer;color:var(--acc);opacity:.45;padding-bottom:6px;border-bottom:1px solid transparent;transition:opacity .9s ease,border-color .9s ease}
+  .uix-tabs button:hover,.uix-tabs button:focus-visible{opacity:.85}.uix-tabs button[aria-selected=true]{opacity:1;border-bottom-color:var(--acc)}
+  .uix-tx{position:absolute;left:86px;top:296px;width:340px;margin:0}
+  .uix-tx dt{font:400 12px var(--f-mono);color:var(--acc);margin:0 0 8px}
+  .uix-tx dd{margin:0 0 24px;font-size:14.5px;line-height:1.65;color:var(--ink);opacity:.92}
+  .uix-wall{position:absolute;left:600px;top:104px;display:grid;grid-template-columns:342px 162px;gap:48px 48px;align-items:start}
+  .uix-wall .cld-w img,.uix-wall .cld-w iframe{display:block;border:0;border-radius:22px;box-shadow:0 14px 34px rgb(0 0 0/.28);background:transparent;color-scheme:normal;transform:none}
+  .uix-wall .cld-w .cld-sz{left:0;top:calc(100% + 14px)}
+  .uix-wall .l{grid-row:1/3}.uix-wall .m{grid-column:1}
+  .uix-wall .cld-w img{transition:opacity 1.2s ease}
+  .uix-pane{animation:pjdIn 1.2s ease}
+  .uix .cld-h{top:122px}.uix .cld-meta{top:202px}.uix .cld-spec{top:242px}.uix-tx{top:314px}.uix-wall{top:122px}
   #view:has(.pjd){position:fixed;inset:0;margin:0;max-width:none;padding:0}
   #view:has(.pjd)>:not(.pjd){display:none!important}
   .pjd{display:block}
@@ -1004,7 +1022,7 @@ body.rsm-on[data-route=about] .abd-facts .cm{color:#5F7300;opacity:.8}
 @media (max-width:720px){body.rsm-on[data-route=about] #view>h1.big{font-family:'Syne',var(--f-disp);font-weight:800;letter-spacing:-.035em}}
 
 /* 11/14 audit pass: pages with pale backgrounds get a deeper veil so text and thumbnails hold; small mono lines a step larger on desktop */
-body[data-route=p05] .frost,body[data-route=p15] .frost{background:linear-gradient(rgb(10 14 26/.5),rgb(10 14 26/.62))}
+body[data-route=p06] .frost,body[data-route=p16] .frost{background:linear-gradient(rgb(10 14 26/.5),rgb(10 14 26/.62))}
 @media (min-width:1024px){
 .abd-l.c{font-size:.76rem}
 .abd-l.code{font-size:.84rem}
@@ -1166,6 +1184,28 @@ function pjDesk(p){if(p.gallery)return pjGal(p);let n=0;const row=(t,x)=>`<div c
    A click on a widget shows it on the phone's Home Screen (the Lock Screen for the lock widget); a click on the screen goes back to the app.
    copy('sand' | 'dark') switches the widgets' glass; the widgets and the demo app share "wearing it" through one channel. */
 const CLW={lock:[172,76,'lock screen'],s:[162,162,'small'],m:[342,162,'medium'],l:[342,358,'large']};
+
+/* 01 UI/UX, desktop (12/20): tabs from data.json `uitabs` [{k, f, bg, h[2], p[2], copy?, live?}]; widget pictures in img/uiux/<k>-s|m|l.webp (weather dark copy: wxd-…);
+   the closet tab shows the live widgets (closet-demo.html?w=…), and a click on one opens the advl closet page */
+const UIS={s:[162,162,'small'],m:[342,162,'medium'],l:[342,358,'large']};
+function uiDesk(p){const sp=(p.blocks.find(b=>b.t==='spec')||{x:[]}).x;
+ return `<div class="uix"><div class="cld-in"><div class="uix-tabs" role="tablist">${p.uitabs.map((t,i)=>`<button role="tab" aria-selected="${!i}" data-k="${t.k}">${esc(t.f)}</button>`).join('')}</div>
+  <h1 class="cld-h"><span class="num">${p.num}</span>${esc(p.full||p.t)}</h1><p class="cld-meta">${esc(A.strip(p.meta))}</p>
+  <dl class="cld-spec">${sp.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl><div class="uix-pane"></div></div></div>`}
+function uiWire(v,p){const U=v.querySelector('.uix');if(!U)return;const inn=U.querySelector('.cld-in'),pane=U.querySelector('.uix-pane');let dark=false;
+ const fit=()=>{if(!U.isConnected){removeEventListener('resize',fit);removeEventListener('message',msg);return}inn.style.setProperty('--k',Math.min(innerWidth/1440,innerHeight/900))};fit();addEventListener('resize',fit);
+ const cm='<i class="cm a"></i><i class="cm b"></i><i class="cm c"></i><i class="cm d"></i>';
+ const w=(t,z)=>{const [W,H,n]=UIS[z],src=`img/uiux/${t.copy&&dark?'wxd':t.k}-${z}.webp`;
+  return `<div class="cld-w ${z}" style="width:${W}px;height:${H}px">${t.live?`<iframe src="closet-demo.html?w=${z}" width="${W}" height="${H}" style="width:${W}px;height:${H}px" title="advl closet widget, ${n}"></iframe>`:`<img src="${src}" width="${W}" height="${H}" alt="${esc(t.f.replace('.md','').replace(/_/g,' '))} widget, ${n}${t.copy?(dark?', dark copy':', sand copy'):''}">`}${cm}<span class="cld-sz">${n} · ${W} × ${H}</span></div>`};
+ const show=k=>{const t=p.uitabs.find(x=>x.k===k);U.querySelectorAll('.uix-tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.k===k));
+  pane.innerHTML=`<dl class="uix-tx">${t.h.map((h,i)=>`<dt>// ${esc(h)}</dt><dd>${esc(t.p[i])}</dd>`).join('')}${t.copy?`<div class="cld-cp" style="position:static">→ copy( <button aria-pressed="${!dark}" data-dark="0">'sand'</button> | <button aria-pressed="${dark}" data-dark="1">'dark'</button> )</div>`:''}</dl>
+   <div class="uix-wall">${w(t,'l')}${w(t,'s')}${w(t,'m')}</div>`;
+  pane.style.animation='none';void pane.offsetWidth;pane.style.animation='';
+  if(U._k&&U._k!==k)A.setBg(t.bg);U._k=k;
+  pane.querySelectorAll('[data-dark]').forEach(b=>b.addEventListener('click',()=>{dark=b.dataset.dark==='1';pane.querySelectorAll('[data-dark]').forEach(x=>x.setAttribute('aria-pressed',x===b));pane.querySelectorAll('.cld-w img').forEach(im=>{im.style.opacity=0;setTimeout(()=>{im.src=im.src.replace(/\/(wx|wxd)-/,'/'+(dark?'wxd':'wx')+'-');im.alt=im.alt.replace(/(sand|dark) copy/,dark?'dark copy':'sand copy');im.onload=()=>im.style.opacity=1},600)})}))};
+ U.querySelectorAll('.uix-tabs button').forEach(b=>b.addEventListener('click',()=>show(b.dataset.k)));
+ const msg=e=>{if(e.origin===location.origin&&e.data&&e.data.advlCloset==='open'&&U._k==='clw'){const c=D_.projects.find(x=>x.desk==='closet');c&&(location.hash='p'+c.num)}};addEventListener('message',msg);
+ show(p.uitabs[0].k)}
 function cloDesk(p){const sp=(p.blocks.find(b=>b.t==='spec')||{x:[]}).x,side=(p.blocks.find(b=>b.t==='closet')||{side:[]}).side;
  const w=k=>{const [W,H,n]=CLW[k];return `<div class="cld-w ${k==='lock'?'lock':''}" style="width:${W*.6}px;height:${H*.6}px"><iframe src="closet-demo.html?w=${k}" width="${W}" height="${H}" title="advl closet widget, ${n}" loading="lazy"></iframe><i class="cm a"></i><i class="cm b"></i><i class="cm c"></i><i class="cm d"></i><span class="cld-sz">${n} · ${W} × ${H}</span></div>`};
  return `<div class="cld"><div class="cld-in"><h1 class="cld-h"><span class="num">${p.num}</span>${esc(p.full||p.t)}</h1><p class="cld-meta">${esc(A.strip(p.meta))}</p>
@@ -1333,7 +1373,7 @@ const cfg={
  bgFor:k=>{const set=window.ADVL_BG.sets.find(x=>x.key===(document.documentElement.dataset.bg||''))||window.ADVL_BG.sets[0];return set.map[k]||(k==='works'&&(set.map.background))||({works:'frost/collage.webp',background:'frost/collage.webp',about:'frost/collage_alt.webp',artifacts:'frost/mural_bg.webp',lot:'frost/lot.webp'})[k]},
  onRoute(r){if(r.tab!=='artifacts'&&window.ADVL_VIEWER)ADVL_VIEWER.close();if(A._roomEl&&r.tab!=='artifacts')A._roomEl.style.display='none';if(r.tab==='artifacts'&&A.room)A.room.start()},
  landing(v){A.door(v,'arch')},
- home(v,D){v.innerHTML=`<section class="home"><p class="lvl">L0<span class="lvn"> · Home</span></p><h1 class="name"><span>Ariana</span><span>Dorothea</span><span>Levy</span></h1><p class="role">${esc(D.title)}</p><p class="hint">San Francisco</p></section><nav class="mcasc" aria-label="Featured projects">${[3,7,9,10,8,4].map((n,k)=>{const p=D.projects.find(x=>+x.num===n);return p?`<a href="#p${p.num}" style="--k:${k}" aria-label="Open ${esc(A.strip(p.t))}" class="${k?'':'on'}"><span>${p.num}</span><img src="img/tread/${p.num}.webp?v=4" alt=""></a>`:''}).join('')}</nav><div class="h3-arc" aria-hidden="true"></div><div class="h3" role="group" aria-label="3D models, drag to turn"></div>`;
+ home(v,D){v.innerHTML=`<section class="home"><p class="lvl">L0<span class="lvn"> · Home</span></p><h1 class="name"><span>Ariana</span><span>Dorothea</span><span>Levy</span></h1><p class="role">${esc(D.title)}</p><p class="hint">San Francisco</p></section><nav class="mcasc" aria-label="Featured projects">${[4,8,10,11,9,5].map((n,k)=>{const p=D.projects.find(x=>+x.num===n);return p?`<a href="#p${p.num}" style="--k:${k}" aria-label="Open ${esc(A.strip(p.t))}" class="${k?'':'on'}"><span>${p.num}</span><img src="img/tread/${p.num}.webp?v=5" alt=""></a>`:''}).join('')}</nav><div class="h3-arc" aria-hidden="true"></div><div class="h3" role="group" aria-label="3D models, drag to turn"></div>`;
   {const ps=[...v.querySelectorAll('.mcasc a')];let k=0;const t=setInterval(()=>{if(!ps[0]||!ps[0].isConnected)return clearInterval(t);if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;ps[k].classList.remove('on');k=(k+1)%ps.length;ps[k].classList.add('on')},4200)}
   const h=v.querySelector('.h3'),mq=matchMedia('(min-width:1024px)');
   if(mq.matches)ADVL_HOME3D.mount(h);else mq.addEventListener('change',function f(e){if(e.matches&&h.isConnected){mq.removeEventListener('change',f);ADVL_HOME3D.mount(h)}})},
@@ -1344,7 +1384,7 @@ const cfg={
  project(v,p,D){const N=D.projects.length,i=D.projects.indexOf(p),pr=D.projects[(i+N-1)%N],nx=D.projects[(i+1)%N];
   v.innerHTML=`<p class="lvl">${LV.projects}</p><header class="steps"><span class="num">${p.num}</span><h1 class="big">${p.full||p.t}</h1>${p.sub?`<p class="sub">${esc(p.sub)}</p>`:''}</header><p class="meta">${esc(A.strip(p.meta))}</p>
    <div class="slab blocks">${(()=>{const bl=(p.mblocks&&matchMedia('(max-width:1023px)').matches)?p.mblocks:p.blocks;return bl.length?A.blocks(bl):'<p class="soft">Images and a write-up for this project are on their way.</p>'})()}</div>
-   <nav class="pager" aria-label="More projects"><a href="#p${pr.num}"><small>Up a step · ${pr.num}</small><span>${pr.t}</span></a><a href="#p${nx.num}"><small>Down a step · ${nx.num}</small><span>${nx.t}</span></a></nav>${p.tabs?pjDesk(p):''}${p.desk==='closet'?cloDesk(p):''}`;p.tabs&&pjWire(v);p.desk==='closet'&&cloWire(v)},
+   <nav class="pager" aria-label="More projects"><a href="#p${pr.num}"><small>Up a step · ${pr.num}</small><span>${pr.t}</span></a><a href="#p${nx.num}"><small>Down a step · ${nx.num}</small><span>${nx.t}</span></a></nav>${p.tabs?pjDesk(p):''}${p.desk==='closet'?cloDesk(p):''}${p.desk==='uiux'?uiDesk(p):''}`;p.tabs&&pjWire(v);p.desk==='closet'&&cloWire(v);p.desk==='uiux'&&(window.D_=D,uiWire(v,p))},
  background(v,D){const item=h=>{const d=document.createElement('div');d.innerHTML=h;const w=d.querySelector('.when')?.textContent||'',t=d.querySelector('h3')?.innerHTML||'',r=d.querySelector('.role')?.innerHTML||'',p=d.querySelector('article>p:last-child')?.innerHTML||'';
    return `<li><span class="when">${w}</span><div><h3>${t}</h3><p class="role">${r}</p><p>${p}</p></div></li>`};
   v.innerHTML=`<p class="lvl">${LV.background}</p><h1 class="big">Background</h1><div class="slab">${A.blocks([{t:'timeline',...D.timeline}])}

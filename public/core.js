@@ -82,6 +82,7 @@ function bgTint(src) { if (!src) return; const im = new Image(); im.onload = () 
   const col = (a, f) => `rgb(${a.map(v => Math.round(v / 16 * f)).join(',')})`;
   document.documentElement.style.backgroundColor = col(b, fb); document.body.style.backgroundColor = col(t, ft); $('#bg').style.backgroundColor = col(t, ft);
   const m = document.querySelector('meta[name="theme-color"]'); m && m.setAttribute('content', col(t, ft)); } catch (e) {} }; im.src = src; }
+A.setBg = (src) => setBg(src, null);  /* UI/UX tabs change the page background (12/20) */
 function setBg(src, video) {
   bgTint(src);
   const layers = $$('#bg .bgi'); const next = layers[bgFlip = 1 - bgFlip], prev = layers[1 - bgFlip];
