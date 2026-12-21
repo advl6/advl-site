@@ -1,0 +1,17 @@
+{
+  "appId": "studio.advl.closet",
+  "appName": "advl closet",
+  "webDir": "www",
+  "server": {
+    "url": "https://advl.studio/closet/",
+    "allowNavigation": [
+      "advl.studio"
+    ],
+    "errorPath": "offline.html"
+  },
+  "ios": {
+    "contentInset": "never",
+    "scheme": "advl closet",
+    "limitsNavigationsToAppBoundDomains": true
+  }
+}

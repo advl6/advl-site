@@ -109,14 +109,16 @@ async function hmac(env, msg) {
   const key = await crypto.subtle.importKey('raw', enc.encode(sec), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return b64u(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
 }
-async function session(env, uid) {   // Ariana's cookie keeps its old shape; a friend's carries their closet id
+async function sessionValue(env, uid) {   // Ariana's keeps its old shape; a friend's carries their closet id
   const ver = uid ? String(((await users(env))[uid] || {}).ver || 1) : (await kvGet(env, 'pass_ver') || '1');
   const exp = Date.now() + 400 * 864e5, body = exp + '.' + rid(9) + '.' + ver + (uid ? '.' + uid : '');
-  return `cs=${body}.${await hmac(env, body)}; Path=/; Max-Age=${400 * 86400}; HttpOnly; Secure; SameSite=Lax`;
+  return `${body}.${await hmac(env, body)}`;
 }
+async function session(env, uid) { return `cs=${await sessionValue(env, uid)}; Path=/; Max-Age=${400 * 86400}; HttpOnly; Secure; SameSite=Lax`; }
 /* who is signed in: '' for Ariana, a closet id for a friend, false for nobody */
 async function signedIn(request, env) {
-  const m = /(?:^|;\s*)cs=([^;]+)/.exec(request.headers.get('cookie') || ''); if (!m) return false;
+  /* the website sends the cookie; the iPhone app's widget and Share button send the same value as a bearer token */
+  const m = /(?:^|;\s*)cs=([^;]+)/.exec(request.headers.get('cookie') || '') || /^Bearer\s+([\w.-]+)$/.exec(request.headers.get('authorization') || ''); if (!m) return false;
   const p = m[1].split('.'); if (p.length !== 4 && p.length !== 5) return false;
   const body = p.slice(0, -1).join('.'), uid = p.length === 5 ? p[3] : '';
   if (+p[0] < Date.now()) return false;
@@ -191,6 +193,16 @@ async function closet(request, env, url) {
 
   const uid = await signedIn(request, env); if (uid === false) return J({ error: 'signin' }, 401);
   const genv = env;
+  /* a token for the iPhone app's widget and Share button (same signature and expiry as the cookie) */
+  if (path === 'token' && M === 'POST') return J({ token: await sessionValue(genv, uid) });
+  /* delete my closet (App Store rule): a friend's closet, with their passphrase; Ariana's own closet is never deleted this way */
+  if (path === 'account/delete' && M === 'POST') {
+    if (uid === '') return J({ error: 'owner' }, 403);
+    const b = await body(), all = await users(genv), u = all[uid];
+    if (!u || (await hashPass(String(b.pass || ''), u.salt)) !== u.hash) { await failed(genv, ':' + uid); return J({ error: 'pass' }, 403); }
+    await dropCloset(genv, uid); all[uid] = { closed: Date.now(), ver: (u.ver || 1) + 1, deleted: true }; await kvSet(genv, 'users', JSON.stringify(all));   // name and passphrase go too; the invite shows as closed
+    return J({ ok: true }, 200, { 'set-cookie': 'cs=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' });
+  }
   /* Ariana only: invite codes, the closets they opened, the daily limits */
   if (path.startsWith('invites')) {
     if (uid !== '') return J({ error: 'no' }, 403);

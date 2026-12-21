@@ -1,0 +1,16 @@
+{
+  "name": "advl-closet-app",
+  "private": true,
+  "version": "0.1.0",
+  "description": "advl closet as an iPhone app: a Capacitor shell around advl.studio/closet",
+  "scripts": {
+    "sync": "cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "9.1.1",
+    "@capacitor/ios": "9.1.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.1.1"
+  }
+}
