@@ -337,7 +337,8 @@ async function share(env, b) {
   const c = cleanListing(String(b.title || '').slice(0, 300), String(b.shop || '').slice(0, 80), u.hostname);
   const avail = /outofstock|soldout|discontinued/i.test(b.avail || '') ? 'out' : /instock|limitedavailability|preorder|backorder/i.test(b.avail || '') ? 'in' : null;
   const x = { price: num(b.price), was: num(b.was), cur: /^[A-Z]{3}$/.test(b.cur || '') ? b.cur : 'USD', stock: avail, size_stock: null };
-  let p = await DB.prepare('SELECT * FROM pieces WHERE url=? OR url LIKE ? ORDER BY created DESC LIMIT 1').bind(u.toString(), base + '%').first();
+  const key = x => { try { const v = new URL(x); return v.origin + v.pathname.replace(/\/$/, ''); } catch (e) { return ''; } };   // D1 refuses long LIKE patterns: match in code
+  let p = (await DB.prepare("SELECT * FROM pieces WHERE url IS NOT NULL AND url != '' ORDER BY created DESC").all()).results.find(r => r.url === u.toString() || key(r.url) === base) || null;
   if (p) { const w = x.price != null || x.stock ? await checkOne(env, p, true, x).catch(e => ({ err: String(e.message || e) })) : null; return { id: p.id, name: p.name, isNew: false, price: x.price, watch: w }; }
   const id = rid(9), name = c.name || 'Untitled piece', sec = b.sec === 'closet' ? 'closet' : 'wish';
   await DB.prepare('INSERT INTO pieces (id,name,cat,sec,kind,shop,price,url,created) VALUES (?,?,?,?,?,?,?,?,?)')
