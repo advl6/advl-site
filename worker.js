@@ -54,7 +54,7 @@ function schema(env) {
     `CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, sub TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS watch (id TEXT PRIMARY KEY, price REAL, was REAL, cur TEXT, low REAL, high REAL, stock TEXT, size_stock TEXT, ev TEXT, evt INTEGER, checked INTEGER, err TEXT)`,
     `CREATE TABLE IF NOT EXISTS hist (id TEXT, t INTEGER, price REAL)`
-  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).catch(e => { ready = null; throw e; });
+  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN src TEXT').run().catch(() => {})).catch(e => { ready = null; throw e; });
 }
 const kvGet = async (env, k) => (await env.DB.prepare('SELECT v FROM kv WHERE k=?').bind(k).first())?.v ?? null;
 const kvSet = (env, k, v) => env.DB.prepare('INSERT INTO kv (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').bind(k, v).run();
@@ -130,16 +130,16 @@ async function closet(request, env, url) {
       watch: Object.fromEntries(wa.results.map(r => [r.id, r])), hist });
   }
   if (path === 'piece' && M === 'POST') {
-    const b = await body(), id = b.id || rid(9), f = ['name', 'cat', 'sec', 'kind', 'note', 'color', 'photo', 'shop', 'price', 'url', 'size'].map(k => b[k] == null ? null : String(b[k]).slice(0, k === 'note' ? 2000 : 600));
-    await DB.prepare(`INSERT INTO pieces (id,name,cat,sec,kind,note,color,photo,shop,price,url,size,created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET name=excluded.name,cat=excluded.cat,sec=excluded.sec,kind=excluded.kind,note=excluded.note,color=excluded.color,photo=excluded.photo,shop=excluded.shop,price=excluded.price,url=excluded.url,size=excluded.size`)
+    const b = await body(), id = b.id || rid(9), f = ['name', 'cat', 'sec', 'kind', 'note', 'color', 'photo', 'shop', 'price', 'url', 'size', 'src'].map(k => b[k] == null ? null : String(b[k]).slice(0, k === 'note' ? 2000 : 600));
+    await DB.prepare(`INSERT INTO pieces (id,name,cat,sec,kind,note,color,photo,shop,price,url,size,src,created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name,cat=excluded.cat,sec=excluded.sec,kind=excluded.kind,note=excluded.note,color=excluded.color,photo=excluded.photo,shop=excluded.shop,price=excluded.price,url=excluded.url,size=excluded.size,src=COALESCE(excluded.src,pieces.src)`)
       .bind(id, ...f, Date.now()).run();
     return J({ id });
   }
   let m;
   if ((m = /^piece\/([\w-]+)$/.exec(path)) && M === 'DELETE') {
     const p = await DB.prepare('SELECT photo FROM pieces WHERE id=?').bind(m[1]).first();
-    if (p && p.photo) await env.PHOTOS.delete(p.photo);
+    if (p && p.photo) await env.PHOTOS.delete([p.photo, 'o/' + p.photo.slice(2)]);
     await DB.batch(['pieces', 'wash', 'watch', 'hist'].map(t => DB.prepare(`DELETE FROM ${t} WHERE id=?`).bind(m[1])));
     return J({ ok: true });
   }
@@ -149,6 +149,7 @@ async function closet(request, env, url) {
       const type = request.headers.get('content-type') || '';
       if (!/^image\/(png|jpeg|webp|heic)$/.test(type)) return J({ error: 'type' }, 415);
       const buf = await request.arrayBuffer(); if (buf.byteLength > 12e6) return J({ error: 'big' }, 413);
+      if (!(await env.PHOTOS.head('o/' + m[1]))) { const was = await env.PHOTOS.get(key); if (was) await env.PHOTOS.put('o/' + m[1], await was.arrayBuffer(), { httpMetadata: was.httpMetadata }); }  // first replacement: keep the original
       await env.PHOTOS.put(key, buf, { httpMetadata: { contentType: type } });
       return J({ key });
     }
@@ -157,7 +158,7 @@ async function closet(request, env, url) {
       if (!('body' in o) || !o.body) return new Response(null, { status: 304, headers: { etag: o.httpEtag } });
       return new Response(o.body, { headers: { 'content-type': o.httpMetadata?.contentType || 'image/png', 'cache-control': 'private, no-cache', etag: o.httpEtag } });
     }
-    if (M === 'DELETE') { await env.PHOTOS.delete(key); return J({ ok: true }); }
+    if (M === 'DELETE') { await env.PHOTOS.delete([key, 'o/' + m[1]]); return J({ ok: true }); }
   }
   if (path === 'me' + '-photo' && M === 'POST') { const b = await body(); await kvSet(env, 'me_photo', b.key || ''); return J({ ok: true }); }
   if (path === 'wash' && M === 'POST') {
@@ -199,8 +200,21 @@ async function closet(request, env, url) {
     const type = (r.headers.get('content-type') || '').split(';')[0];
     if (!r.ok || !/^image\//.test(type)) return J({ error: 'image' }, 502);
     const buf = await r.arrayBuffer(); if (buf.byteLength > 15e6) return J({ error: 'big' }, 413);
+    if (b.id) await DB.prepare('UPDATE pieces SET src=? WHERE id=?').bind(src.toString(), id).run();   // remember where the picture came from
+    await env.PHOTOS.put('o/' + id, buf, { httpMetadata: { contentType: type } });                         // and keep it as it was
     if (b.keep) { await env.PHOTOS.put('p/' + id, buf, { httpMetadata: { contentType: type } }); return J({ key: 'p/' + id, cut: false }); }
     return J(await keepCut(env, 'p/' + id, buf, type));
+  }
+  if (path === 'revert' && M === 'POST') {   // put the original picture back: the saved original, or fetch it again from where it came from
+    const b = await body(), p = await DB.prepare('SELECT * FROM pieces WHERE id=?').bind(String(b.id || '')).first();
+    if (!p || !p.photo) return J({ error: 'none' }, 404);
+    const k = p.photo.slice(2), o = await env.PHOTOS.get('o/' + k);
+    if (o) { await env.PHOTOS.put(p.photo, await o.arrayBuffer(), { httpMetadata: o.httpMetadata }); return J({ ok: true, from: 'saved' }); }
+    if (p.src) {
+      const r = await fetch(p.src, { headers: { 'user-agent': UA, accept: 'image/*' } }), type = (r.headers.get('content-type') || '').split(';')[0];
+      if (r.ok && /^image\//.test(type)) { const buf = await r.arrayBuffer(); await env.PHOTOS.put('o/' + k, buf, { httpMetadata: { contentType: type } }); await env.PHOTOS.put(p.photo, buf, { httpMetadata: { contentType: type } }); return J({ ok: true, from: 'shop' }); }
+    }
+    return J({ error: 'none' }, 404);
   }
   if (path === 'recut' && M === 'POST') {   // a picture already saved (pasted or uploaded): take its background away
     const key = String((await body()).key || ''); if (!/^p\/[\w-]+$/.test(key)) return J({ error: 'key' }, 400);
@@ -272,6 +286,8 @@ async function readLink(raw) {
 
 /* ---------- cut-outs: background removal with the Images binding; if it isn't available, the phone cuts away the plain background itself ---------- */
 async function keepCut(env, key, buf, type) {
+  const ok = 'o/' + key.slice(2); if (!(await env.PHOTOS.head(ok))) await env.PHOTOS.put(ok, buf, { httpMetadata: { contentType: type } });   // the original stays, for "original picture"
+
   if (env.IMAGES) {
     try {
       const res = (await env.IMAGES.input(new Blob([buf]).stream()).transform({ segment: 'foreground', width: 1400, height: 1400, fit: 'scale-down' }).output({ format: 'image/png' })).response();
