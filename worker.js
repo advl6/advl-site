@@ -126,6 +126,7 @@ async function closet(request, env, url) {
 
   if (!(await signedIn(request, env))) return J({ error: 'signin' }, 401);
   const DB = env.DB;
+  await tidyOnce(env).catch(() => {});
 
   if (path === 'all') {
     const [p, w, o, pl, s, wa, hi] = await DB.batch([
@@ -200,18 +201,10 @@ async function closet(request, env, url) {
     return J({ watch: await checkOne(env, p, false) });
   }
   if (path === 'cutout' && M === 'POST') {   // a shop picture → a cut-out PNG in R2 for this piece
-    const b = await body(), id = String(b.id || 'r' + rid(8)); let src;   // no id: a web reference picked in describe it
-    try { src = new URL(String(b.url || '')); } catch (e) { return J({ error: 'url' }, 400); }
-    if (src.protocol !== 'https:' || !/^[\w-]+$/.test(id)) return J({ error: 'url' }, 400);
-    const r = await fetch(src.toString(), { headers: { 'user-agent': UA, accept: 'image/*' } });
-    const type = (r.headers.get('content-type') || '').split(';')[0];
-    if (!r.ok || !/^image\//.test(type)) return J({ error: 'image' }, 502);
-    const buf = await r.arrayBuffer(); if (buf.byteLength > 15e6) return J({ error: 'big' }, 413);
-    if (b.id) await DB.prepare('UPDATE pieces SET src=? WHERE id=?').bind(src.toString(), id).run();   // remember where the picture came from
-    await env.PHOTOS.put('o/' + id, buf, { httpMetadata: { contentType: type } });                         // and keep it as it was
-    if (b.keep) { await env.PHOTOS.put('p/' + id, buf, { httpMetadata: { contentType: type } }); return J({ key: 'p/' + id, cut: false }); }
-    return J(await keepCut(env, 'p/' + id, buf, type));
+    const b = await body(), r = await cutTo(env, b.id ? String(b.id) : null, b.url, b.keep);
+    return J(r.error ? { error: r.error } : r, r.error ? (r.error === 'url' ? 400 : r.error === 'big' ? 413 : 502) : 200);
   }
+  if (path === 'share' && M === 'POST') return J(await share(env, await body()));
   if (path === 'revert' && M === 'POST') {   // put the original picture back: the saved original, or fetch it again from where it came from
     const b = await body(), p = await DB.prepare('SELECT * FROM pieces WHERE id=?').bind(String(b.id || '')).first();
     if (!p || !p.photo) return J({ error: 'none' }, 404);
@@ -275,6 +268,26 @@ async function closet(request, env, url) {
 }
 
 /* ---------- wishlist: read a shop page's name, picture and price ---------- */
+/* listing titles carry the shop's own words ("Maison Margiela - MM318 L2 | Gentle Monster US Official Site"): keep the piece's name, and make a
+   shop name out of what was dropped or the site's own name, never a bare web address (Ariana 12/20) */
+const SHOPWORDS = /\b(official|online|store|shop|site|website|boutique)\b/i;
+const squash = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function shopName(s) { return String(s || '').replace(/\b(us|usa|uk|eu|ca|au)\b/gi, ' ').replace(/\b(official|online|store|shop|site|website|boutique)\b/gi, ' ').replace(/\s+/g, ' ').trim(); }
+function hostShop(host) { const h = String(host || '').replace(/^(www|shop|store|us|en)\./, '').split('.')[0]; return h ? h[0].toUpperCase() + h.slice(1) : ''; }
+function cleanListing(title, site, host) {
+  let name = String(title || '').trim(), shop = String(site || '').trim();
+  const looksHost = x => /^[\w-]+(\.[\w-]+)+$/.test(x);
+  const parts = name.split(/\s+[|–—]\s+|\s+-\s+(?=[^-]*$)/);
+  if (parts.length > 1) {
+    const h = squash(host).replace(/^www/, ''), keep = [], drop = [];
+    parts.forEach((p, i) => { const q = squash(shopName(p)); (i > 0 && (SHOPWORDS.test(p) || (q && (h.includes(q) || q.includes(squash(shopName(shop)) || '\u0000'))))) ? drop.push(p) : keep.push(p); });
+    if (keep.length && drop.length) { name = keep.join(' - '); if (!shop || looksHost(shop) || SHOPWORDS.test(shop)) shop = shopName(drop[0]); }
+  }
+  name = name.replace(/^(buy|shop)\s+/i, '').replace(/\s+(online|for (women|men))$/i, '').trim();
+  if (!shop || looksHost(shop)) shop = hostShop(host); else shop = shopName(shop) || hostShop(host);
+  return { name: name.slice(0, 140), shop };
+}
+
 async function readLink(raw) {
   let u; try { u = new URL(String(raw || '')); } catch (e) { return { error: 'url' }; }
   if (u.protocol !== 'https:') return { error: 'url' };
@@ -291,9 +304,56 @@ async function readLink(raw) {
     if (!price) { const ld = /"price"\s*:\s*"?([\d.,]+)"?/.exec(html); if (ld) price = ld[1]; }
     let image = meta('og:image') || meta('twitter:image') || ((/"image"\s*:\s*\[?\s*"(https:[^"]+)"/.exec(html) || [])[1] || '');
     if (image) try { image = new URL(dec(image), u).toString(); } catch (e) { image = ''; }
-    const site = dec(meta('og:site_name')) || u.hostname.replace(/^www\./, '');
-    return { title: dec(title).slice(0, 140), price: price ? ((cur === 'USD' || !cur ? '$' : cur + ' ') + price.replace(/\.00$/, '')) : '', image: /^https:/.test(image) ? image : '', site, url: u.toString() };
+    const c = cleanListing(dec(title), dec(meta('og:site_name')), u.hostname), site = c.shop;
+    return { title: c.name, price: price ? ((cur === 'USD' || !cur ? '$' : cur + ' ') + price.replace(/\.00$/, '')) : '', image: /^https:/.test(image) ? image : '', site, url: u.toString() };
   } catch (e) { return { error: 'fetch', site: u.hostname }; }
+}
+
+async function cutTo(env, pid, url, keep) {
+  const id = pid || 'r' + rid(8); let src;   // no id: a web reference picked in describe it
+  try { src = new URL(String(url || '')); } catch (e) { return { error: 'url' }; }
+  if (src.protocol !== 'https:' || !/^[\w-]+$/.test(id)) return { error: 'url' };
+  const r = await fetch(src.toString(), { headers: { 'user-agent': UA, accept: 'image/*' } });
+  const type = (r.headers.get('content-type') || '').split(';')[0];
+  if (!r.ok || !/^image\//.test(type)) return { error: 'image' };
+  const buf = await r.arrayBuffer(); if (buf.byteLength > 15e6) return { error: 'big' };
+  if (pid) await env.DB.prepare('UPDATE pieces SET src=? WHERE id=?').bind(src.toString(), id).run();   // remember where the picture came from
+  await env.PHOTOS.put('o/' + id, buf, { httpMetadata: { contentType: type } });                         // and keep it as it was
+  if (keep) { await env.PHOTOS.put('p/' + id, buf, { httpMetadata: { contentType: type } }); return { key: 'p/' + id, cut: false }; }
+  return await keepCut(env, 'p/' + id, buf, type);
+}
+
+/* ---------- Share from Safari (12/20, Ariana): the Shortcut reads the product page she is looking at (so shops that block the app still work)
+   and opens /closet/#share=…; the signed-in app posts it here. A link already in the closet gets its price and stock updated (and alerts, as
+   the hourly check would); a new one becomes a wishlist piece with its picture cut out. ---------- */
+const CAT_WORDS = [['bottoms', /\b(jeans?|pants?|trousers?|skirts?|shorts|leggings|denim)\b/i], ['dresses', /\b(dress|gown|jumpsuit|romper)\b/i], ['outer', /\b(coat|jacket|blazer|parka|trench|puffer|vest|gilet)\b/i],
+  ['shoes', /\b(shoes?|boots?|sneakers?|heels?|loafers?|sandals?|flats|mules?|trainers?)\b/i], ['bags', /\b(bag|tote|clutch|purse|backpack|pouch)\b/i],
+  ['accessories', /\b(glasses|sunglasses|eyewear|hat|cap|visor|beanie|scarf|belt|necklace|earrings?|ring|bracelet|watch|gloves?|socks)\b/i], ['tops', /\b(top|tee|t-shirt|shirt|blouse|tank|sweater|cardigan|knit|hoodie|sweatshirt|polo|cami)\b/i]];
+const catOf = s => (CAT_WORDS.find(([, re]) => re.test(s)) || ['tops'])[0];
+async function share(env, b) {
+  let u; try { u = new URL(String(b.url || '')); } catch (e) { return { error: 'url' }; }
+  if (u.protocol !== 'https:') return { error: 'url' };
+  const base = u.origin + u.pathname.replace(/\/$/, ''), DB = env.DB;
+  const c = cleanListing(String(b.title || '').slice(0, 300), String(b.shop || '').slice(0, 80), u.hostname);
+  const avail = /outofstock|soldout|discontinued/i.test(b.avail || '') ? 'out' : /instock|limitedavailability|preorder|backorder/i.test(b.avail || '') ? 'in' : null;
+  const x = { price: num(b.price), was: num(b.was), cur: /^[A-Z]{3}$/.test(b.cur || '') ? b.cur : 'USD', stock: avail, size_stock: null };
+  let p = await DB.prepare('SELECT * FROM pieces WHERE url=? OR url LIKE ? ORDER BY created DESC LIMIT 1').bind(u.toString(), base + '%').first();
+  if (p) { const w = x.price != null || x.stock ? await checkOne(env, p, true, x) : null; return { id: p.id, name: p.name, isNew: false, price: x.price, watch: w }; }
+  const id = rid(9), name = c.name || 'Untitled piece', sec = b.sec === 'closet' ? 'closet' : 'wish';
+  await DB.prepare('INSERT INTO pieces (id,name,cat,sec,kind,shop,price,url,created) VALUES (?,?,?,?,?,?,?,?,?)')
+    .bind(id, name, catOf(name + ' ' + (b.kind || '')), sec, 'sell', c.shop || null, x.price != null ? money(x.price, x.cur) : null, u.toString(), Date.now()).run();
+  let pic = null;
+  if (/^https:/.test(b.image || '')) { pic = await cutTo(env, id, b.image, false).catch(() => null); if (pic && pic.key) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, id).run(); }
+  p = await DB.prepare('SELECT * FROM pieces WHERE id=?').bind(id).first();
+  if (sec === 'wish' && (x.price != null || x.stock)) await checkOne(env, p, false, x);
+  return { id, name, isNew: true, price: x.price, cut: pic ? pic.cut : null };
+}
+/* once: tidy the names and shops of pieces added before the clean-up */
+async function tidyOnce(env) {
+  if (await kvGet(env, 'tidy1')) return; await kvSet(env, 'tidy1', '1');
+  const rows = (await env.DB.prepare("SELECT id,name,shop,url FROM pieces WHERE url IS NOT NULL AND url != ''").all()).results;
+  for (const r of rows) { let h = ''; try { h = new URL(r.url).hostname; } catch (e) {}
+    const c = cleanListing(r.name, r.shop, h); if (c.name !== r.name || c.shop !== r.shop) await env.DB.prepare('UPDATE pieces SET name=?,shop=? WHERE id=?').bind(c.name, c.shop || null, r.id).run(); }
 }
 
 /* ---------- cut-outs: background removal with the Images binding; if it isn't available, the phone cuts away the plain background itself ---------- */
@@ -366,9 +426,9 @@ async function inspect(raw, size) {
   return out;
 }
 const money = (n, cur) => n == null ? '' : (!cur || cur === 'USD' ? '$' : cur + ' ') + (Math.round(n * 100) % 100 ? n.toFixed(2) : String(Math.round(n)));
-async function checkOne(env, p, notify) {
+async function checkOne(env, p, notify, given) {   // given: what the Share Shortcut read on the page
   const DB = env.DB, prev = await DB.prepare('SELECT * FROM watch WHERE id=?').bind(p.id).first();
-  const now = Date.now(), x = await inspect(p.url, p.size).catch(e => ({ err: 'fetch' }));
+  const now = Date.now(), x = given || await inspect(p.url, p.size).catch(e => ({ err: 'fetch' }));
   if (x.err && !x.stock) { await DB.prepare('INSERT INTO watch (id,checked,err) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,err=excluded.err').bind(p.id, now, x.err).run(); return { ...(prev || {}), id: p.id, checked: now, err: x.err }; }
   const price = x.price, low = price == null ? prev?.low ?? null : Math.min(price, prev?.low ?? price), high = price == null ? prev?.high ?? null : Math.max(price, prev?.high ?? price);
   const st = x.stock === 'gone' ? 'gone' : (p.size && x.size_stock) || x.stock, pst = prev ? (prev.stock === 'gone' ? 'gone' : (p.size && prev.size_stock) || prev.stock) : null;
@@ -456,6 +516,7 @@ const PREFS = { morning: '08:00', morningOn: true, wishAt: 'now', feed: false };
    against the usual price (the average of the last 120 days of checks). The one write: wearing today's outfit, yes or no. */
 async function feed(request, env, path, M, body) {
   if (!(await prefs(env)).feed) return J({ error: 'off' }, 404);
+  await tidyOnce(env).catch(() => {});
   const DB = env.DB, today = day(), p = await DB.prepare('SELECT * FROM plan WHERE day=?').bind(today).first();
   const o = p && p.outfit ? await DB.prepare('SELECT * FROM outfits WHERE id=?').bind(p.outfit).first() : null;
   const ids = o ? JSON.parse(o.pieces || '[]').map(String) : [];

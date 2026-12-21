@@ -64,7 +64,21 @@ async function load() { S.d = await api('all'); $('#tabs').hidden = false; $('#m
 function route() {
   const h = location.hash.slice(1);
   if (h === 'wash' || h === 'wish') { S.tab = 'closet'; S.sec = h; history.replaceState(null, '', location.pathname); }
+  if (h.startsWith('share=')) { history.replaceState(null, '', location.pathname); S.tab = 'closet'; S.sec = 'wish'; draw(); return shared(h.slice(6)); }
   draw();
+}
+/* Share from Safari: the Shortcut opens #share=<what it read on the product page>. New links become wishlist pieces (the edit sheet opens so
+   the category can be checked); links already here get today's price and stock. */
+async function shared(raw) {
+  let d; try { d = JSON.parse(decodeURIComponent(raw)); } catch (e) { try { d = JSON.parse(raw); } catch (x) { toast('That share didn’t come through. Try again.'); return; } }
+  if (typeof d === 'string') try { d = JSON.parse(d); } catch (e) {}
+  toast('Reading the listing…');
+  try {
+    const r = await post('share', d); await load(); draw();
+    const p = S.d.pieces.find(x => x.id === r.id);
+    if (r.isNew) { toast('Added to your wishlist' + (r.price ? ' · ' + money(r.price) : '')); if (p) { if (p.photo) await ensureCut(p.photo, { cut: r.cut }); pieceSheet(p); } }
+    else toast((p ? p.name : 'Piece') + (r.price ? ' · ' + money(r.price) : '') + ' · updated');
+  } catch (e) { toast('Couldn’t add it: ' + (e.message || 'try again')); }
 }
 function draw() {
   const t = S.tab === 'closet' ? (S.sec === 'closet' ? 'closet' : SECS.find(s => s[0] === S.sec)[1]) : S.tab === 'plan' ? 'plan · two weeks' : S.tab;

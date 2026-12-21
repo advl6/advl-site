@@ -1,0 +1,22 @@
+var q = function (k) { var e = document.querySelector('meta[property="' + k + '"],meta[name="' + k + '"],meta[itemprop="' + k + '"]'); return e ? (e.content || '') : ''; };
+var d = { url: location.href, title: q('og:title') || q('twitter:title') || document.title, image: q('og:image') || q('twitter:image'), shop: q('og:site_name'),
+  price: q('product:price:amount') || q('og:price:amount') || q('price'), cur: q('product:price:currency') || q('og:price:currency') || q('priceCurrency'),
+  avail: q('product:availability') || q('og:availability') };
+function walk(o) {
+  if (!o || typeof o !== 'object') return;
+  if (Array.isArray(o)) { o.forEach(walk); return; }
+  var t = [].concat(o['@type'] || []).join(' ');
+  if (/Product/.test(t)) {
+    var im = o.image; if (im && !d.ldimg) d.ldimg = typeof im === 'string' ? im : (im[0] && (im[0].url || im[0])) || im.url || '';
+    var of = [].concat(o.offers || []); of.forEach(function (x) { if (x && x.offers) of = of.concat(x.offers); });
+    var f = of.filter(function (x) { return x && (x.price || x.lowPrice); })[0] || of[0] || {};
+    if (!d.price) d.price = String(f.price || f.lowPrice || ''); if (!d.cur) d.cur = f.priceCurrency || ''; if (!d.avail) d.avail = f.availability || '';
+    if (!d.brand && o.brand) d.brand = o.brand.name || o.brand;
+  }
+  if (o['@graph']) walk(o['@graph']); if (o.hasVariant) walk(o.hasVariant);
+}
+document.querySelectorAll('script[type="application/ld+json"]').forEach(function (s) { try { walk(JSON.parse(s.textContent)); } catch (e) {} });
+if (!d.image) d.image = d.ldimg || '';
+try { if (d.image) d.image = new URL(d.image, location.href).href; } catch (e) { d.image = ''; }
+delete d.ldimg;
+completion(JSON.stringify(d));
