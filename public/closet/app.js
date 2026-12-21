@@ -41,7 +41,7 @@ async function boot() {
 }
 function gate(kind) {
   if (kind === true) kind = 'login';
-  $('#tabs').hidden = true; $('#more').hidden = true; $('#title').textContent = '// closet';
+  $('#tabs').hidden = true; $('#more').hidden = true; $('#help').hidden = true; $('#title').textContent = '// closet';
   const setup = kind === 'setup', join = kind && kind.join;
   let last = ''; try { last = localStorage.getItem('advl-closet-name') || ''; } catch (e) {}
   main.innerHTML = join ? `<form class="gate" id="gate" autocomplete="on"><h1>your closet</h1>
@@ -61,7 +61,7 @@ function gate(kind) {
     ${setup ? '' : `<form class="gate gate2" id="joinf"><p class="k">// new here?</p><p>Have an invite code from Ariana? Enter it to open a closet of your own.</p>
     <label class="fld"><span>invite code</span><input id="icode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="MOSS-7Q4K" required></label>
     <button class="big" type="submit">Open my closet</button><p class="err" id="jerr"></p></form>`}`;
-  const go = async () => { $('#tabs').hidden = false; $('#more').hidden = false; await load(); route(); weather(); };
+  const go = async () => { $('#tabs').hidden = false; $('#more').hidden = false; $('#help').hidden = false; await load(); route(); weather(); };
   const msg = x => ({ code: setup ? 'That setup code isn’t right.' : 'That invite code isn’t right, or it was already used.', pass: 'That name and passphrase don’t match.', wait: 'Too many tries. Wait 15 minutes, then try again.', short: 'Use 10 characters or more.', done: 'Already set up. Reload to sign in.', taken: 'That name is taken. Try another.', name: 'Write your name.' }[x.message] || 'Something went wrong. Try again.');
   $('#gate').addEventListener('submit', async e => {
     e.preventDefault(); const err = $('#err'); err.textContent = '';
@@ -78,7 +78,7 @@ function gate(kind) {
     try { await post('code', { code }); gate({ join: { code } }); } catch (x) { $('#jerr').textContent = msg(x); }
   });
 }
-async function load() { S.d = await api('all'); $('#tabs').hidden = false; $('#more').hidden = false; }
+async function load() { S.d = await api('all'); $('#tabs').hidden = false; $('#more').hidden = false; $('#help').hidden = false; }
 
 /* ---------- screens ---------- */
 function route() {
@@ -548,6 +548,24 @@ async function invWire(act, b) {
   $('#lims').querySelectorAll('[data-lim]').forEach(x => x.onclick = () => invWire('limits', { [x.dataset.lim]: d.limits[x.dataset.lim] + +x.dataset.d }));
   $('#invnew').onclick = () => invWire('new');
 }
+/* how to add pieces (12/21, Ariana asked for a ? beside ⋯; the wording is ours, for her to replace) */
+function help() {
+  const way = (t, sub, steps, open, more = '') => `<details class="hw"${open ? ' open' : ''}><summary><b>${t}</b><span class="sub">${sub}</span></summary><ol>${steps.map(x => `<li>${x}</li>`).join('')}</ol>${more}</details>`;
+  sheet(`<h2>// how to add pieces</h2>
+    <p class="sub" style="margin-bottom:14px">Every way starts from <b>+ add photos</b> in my closet, or <b>+ paste a link from a shop</b> in the wishlist, except Share from Safari.</p>
+    ${way('a photo', 'something you own', ['Tap <b>+ add photos</b>, then <b>+ photo</b>.', 'Take a picture or choose one from Photos.', 'Leave <b>take the background away</b> ticked. If you’re wearing it in the photo, leave <b>just the piece</b> ticked too.', 'Name it, pick a category and tap <b>Save</b>.'], true)}
+    ${way('lift it from Photos', 'the cleanest cut-out', ['In Photos, touch and hold the piece until it lifts.', 'Tap <b>Copy</b>.', 'Back here, tap <b>+ add photos</b>, then <b>paste a cut-out</b>.', 'Name it and tap <b>Save</b>.'])}
+    ${way('a shop link', 'a listing you have open', ['Copy the listing’s address.', 'In the add sheet, paste it under <b>link</b> and tap <b>use this link</b>.', 'The picture, name and price fill in. Wishlist pieces keep being checked for price drops and stock.', 'Tap <b>Save</b>.'])}
+    ${way('a picture from a shop', 'when the link doesn’t bring one', ['In Safari, touch and hold the picture and tap <b>Copy</b>.', 'In the add sheet, tap <b>paste a cut-out</b>.', 'Paste the listing’s link too if you want price alerts.'])}
+    ${way('Share from Safari', 'one tap from any shop', ['Once: copy the script below, open the <b>Shortcuts</b> app, make a new shortcut and add <b>Run JavaScript on Web Page</b>.', 'Paste the script into it, then in the shortcut’s details turn on <b>Show in Share Sheet</b> and name it “add to closet”.', 'Sign in to the closet in Safari once (not just the Home Screen app).', 'From then on, on any product page tap <b>Share</b>, then <b>add to closet</b>, and pick the picture you want.'], false, '<button class="sm" id="hcopy" type="button" style="margin:10px 0 0">copy the script</button>')}
+    ${way('describe it', 'when there’s no picture', ['In the add sheet, tap <b>describe it</b> and write what it is, like “brown barrel leg trousers”.', 'Check the colour and shape it picked, or tap others.', 'Tap <b>make pictures</b> and choose the drawing you like.', 'Drawings are limited each day; when they run out, they come back later.'])}
+    ${S.d && S.d.owner ? way('import your orders', 'from a file Claude makes', ['Ask Claude to make an import file from your Shop orders.', 'Settings ⋯ › <b>import pieces</b>, choose the file.', 'Tick what’s yours and tap <b>Add</b>.']) : ''}
+    <p class="k" style="margin:16px 0 6px">// if a cut-out looks wrong</p>
+    <p class="sub" style="margin-bottom:12px">Open the piece and tap <b>original picture</b>, <b>take the background away</b> or <b>keep just the piece</b>.</p>
+    <button class="big" data-close>close</button>`);
+  $('#hcopy').onclick = async () => { try { const t = await (await fetch('shortcut.txt')).text(); await navigator.clipboard.writeText(t); toast('Script copied'); } catch (e) { toast('Couldn’t copy. Open advl.studio/closet/shortcut.txt'); } };
+}
+
 function settings() {
   const pr = S.d.prefs || { morning: '08:00', morningOn: true, wishAt: 'now' };
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
@@ -697,6 +715,7 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b || b.closest('#sheetIn') && !b.dataset.tab) return;
   const d = b.dataset;
   if (b.id === 'more') return settings();
+  if (b.id === 'help') return help();
   if (d.tab) { S.tab = d.tab; window.scrollTo(0, 0); return draw(); }
   if (d.sec) { S.sec = d.sec; S.cat = 'all'; return draw(); }
   if (d.cat) { S.cat = d.cat; return draw(); }

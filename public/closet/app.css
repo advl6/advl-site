@@ -14,6 +14,18 @@ button{background:none;border:0;cursor:pointer}
 .hd{position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;align-items:center;padding:14px 22px 10px;background:linear-gradient(#F6EFE2 70%,#F6EFE200)}
 .hd b{font:400 20px 'JetBrains Mono',monospace;color:var(--acc)}
 .more{font-size:24px;line-height:1;width:44px;height:44px;margin-right:-10px;color:var(--mut)}
+.hdr{display:flex;align-items:center;gap:2px}
+.help{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--mut);color:var(--mut);font:600 13px/1 'JetBrains Mono',monospace;display:grid;place-items:center;position:relative}
+.help::after{content:'';position:absolute;inset:-11px}
+.help[hidden]{display:none}
+.hw{border-top:1px solid var(--line);padding:12px 0}
+.hw summary{list-style:none;display:flex;flex-direction:column;gap:2px;cursor:pointer}
+.hw summary::-webkit-details-marker{display:none}
+.hw summary b{font-weight:600;color:var(--ink)}
+.hw summary b::before{content:'+ ';color:var(--acc)}
+.hw[open] summary b::before{content:'− '}
+.hw ol{margin:10px 0 2px 20px;padding:0;display:grid;gap:6px;font-size:15px}
+.hw li::marker{color:var(--acc);font:13px 'JetBrains Mono',monospace}
 main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .pad{padding:24px 22px}.soft{color:var(--mut)}
 .pills{display:flex;gap:7px;padding:0 22px 12px;overflow-x:auto;scrollbar-width:none}
