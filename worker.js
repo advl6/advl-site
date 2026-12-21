@@ -205,6 +205,10 @@ async function closet(request, env, url) {
     return J(r.error ? { error: r.error } : r, r.error ? (r.error === 'url' ? 400 : r.error === 'big' ? 413 : 502) : 200);
   }
   if (path === 'share' && M === 'POST') return J(await share(env, await body()));
+  if (path === 'setsrc' && M === 'POST') {   // show the listing's own picture (the shop won't hand it to the server)
+    const b = await body(); if (!/^https:\/\//.test(b.url || '')) return J({ error: 'url' }, 400);
+    await DB.prepare('UPDATE pieces SET src=?, photo=NULL WHERE id=?').bind(String(b.url).slice(0, 1500), String(b.id || '')).run(); return J({ ok: true });
+  }
   if (path === 'revert' && M === 'POST') {   // put the original picture back: the saved original, or fetch it again from where it came from
     const b = await body(), p = await DB.prepare('SELECT * FROM pieces WHERE id=?').bind(String(b.id || '')).first();
     if (!p || !p.photo) return J({ error: 'none' }, 404);
@@ -334,6 +338,7 @@ async function share(env, b) {
   let u; try { u = new URL(String(b.url || '')); } catch (e) { return { error: 'url' }; }
   if (u.protocol !== 'https:') return { error: 'url' };
   const base = u.origin + u.pathname.replace(/\/$/, ''), DB = env.DB;
+  const images = (Array.isArray(b.images) ? b.images : []).map(String).filter(x => /^https:\/\//.test(x) && x.length < 1500).slice(0, 12);
   const c = cleanListing(String(b.title || '').slice(0, 300), String(b.shop || '').slice(0, 80), u.hostname);
   const avail = /outofstock|soldout|discontinued/i.test(b.avail || '') ? 'out' : /instock|limitedavailability|preorder|backorder/i.test(b.avail || '') ? 'in' : null;
   const x = { price: num(b.price), was: num(b.was), cur: /^[A-Z]{3}$/.test(b.cur || '') ? b.cur : 'USD', stock: avail, size_stock: null };
@@ -343,7 +348,7 @@ async function share(env, b) {
     const pic = await cutTo(env, p.id, b.image, false).catch(() => null);
     if (pic && pic.key && !pic.error) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, p.id).run(); else await DB.prepare('UPDATE pieces SET src=? WHERE id=?').bind(b.image, p.id).run();
   }
-  if (p) { const w = x.price != null || x.stock ? await checkOne(env, p, true, x).catch(e => ({ err: String(e.message || e) })) : null; return { id: p.id, name: p.name, isNew: false, price: x.price, watch: w }; }
+  if (p) { const w = x.price != null || x.stock ? await checkOne(env, p, true, x).catch(e => ({ err: String(e.message || e) })) : null; return { id: p.id, name: p.name, isNew: false, price: x.price, watch: w, images }; }
   const id = rid(9), name = c.name || 'Untitled piece', sec = b.sec === 'closet' ? 'closet' : 'wish';
   await DB.prepare('INSERT INTO pieces (id,name,cat,sec,kind,shop,price,url,created) VALUES (?,?,?,?,?,?,?,?,?)')
     .bind(id, name, catOf(name + ' ' + (b.kind || '')), sec, 'sell', c.shop || null, x.price != null ? money(x.price, x.cur) : null, u.toString(), Date.now()).run();
@@ -352,7 +357,7 @@ async function share(env, b) {
     else await DB.prepare('UPDATE pieces SET src=? WHERE id=?').bind(b.image, id).run(); }   // the shop wouldn't hand the picture to the server: the app shows it from the listing
   p = await DB.prepare('SELECT * FROM pieces WHERE id=?').bind(id).first();
   if (sec === 'wish' && (x.price != null || x.stock)) await checkOne(env, p, false, x).catch(() => {});
-  return { id, name, isNew: true, price: x.price, cut: pic ? pic.cut : null, picErr: !b.image ? 'none' : pic && pic.key && !pic.error ? null : (pic && pic.error) || 'fetch' };
+  return { id, name, isNew: true, price: x.price, images, cut: pic ? pic.cut : null, picErr: !b.image ? 'none' : pic && pic.key && !pic.error ? null : (pic && pic.error) || 'fetch' };
 }
 /* once: tidy the names and shops of pieces added before the clean-up */
 async function tidyOnce(env) {

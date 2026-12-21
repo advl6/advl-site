@@ -67,6 +67,21 @@ function route() {
   if (h.startsWith('share=')) { history.replaceState(null, '', location.pathname); S.tab = 'closet'; S.sec = 'wish'; draw(); return shared(h.slice(6)); }
   draw();
 }
+/* the listing's photos, to pick the one that shows just the piece (Ariana 12/20); it is cut out, or shown from the listing if the shop blocks the server */
+function pickPic(p, imgs, isNew) {
+  sheet(`<h2>// pick the picture</h2><p class="sub">Tap the photo that shows just the piece. It gets cut out from its background.</p>
+    <div class="opts">${imgs.map((u, i) => `<button class="op" data-u="${i}"><div class="bx"><img src="${esc(u)}" alt="" referrerpolicy="no-referrer" loading="lazy" style="max-width:100%;max-height:100%;object-fit:contain"></div></button>`).join('')}</div>
+    <p class="sub" id="pmsg"></p><button class="big" id="pskip">${isNew ? 'keep this one, edit the piece' : 'keep the one I have'}</button>`);
+  $('#pskip').onclick = () => { close(); if (isNew) pieceSheet(S.d.pieces.find(x => x.id === p.id) || p); };
+  $('#sheetIn').querySelectorAll('[data-u]').forEach(b => b.onclick = async () => {
+    const u = imgs[+b.dataset.u]; $('#sheetIn').querySelectorAll('.op').forEach(x => x.classList.toggle('on', x === b)); $('#pmsg').textContent = 'Cutting it out…';
+    try {
+      const r = await post('cutout', { id: p.id, url: u });
+      await api('piece', { method: 'POST', json: { ...S.d.pieces.find(x => x.id === p.id), photo: r.key, src: u } }); await ensureCut(r.key, r);
+    } catch (e) { await post('setsrc', { id: p.id, url: u }).catch(() => {}); toast('The shop kept this picture, so it shows from the listing'); }
+    await load(); draw(); close(); const q = S.d.pieces.find(x => x.id === p.id); if (isNew && q) pieceSheet(q);
+  });
+}
 /* Share from Safari: the Shortcut opens #share=<what it read on the product page>. New links become wishlist pieces (the edit sheet opens so
    the category can be checked); links already here get today's price and stock. */
 async function shared(raw) {
@@ -76,8 +91,10 @@ async function shared(raw) {
   try {
     const r = await post('share', d); await load(); draw();
     const p = S.d.pieces.find(x => x.id === r.id);
-    if (r.isNew) { toast('Added to your wishlist' + (r.price ? ' · ' + money(r.price) : '') + (r.picErr === 'none' ? ' · no picture on that page' : r.picErr ? ' · the shop kept its picture, showing it from the listing' : '')); if (p) { if (p.photo) await ensureCut(p.photo, { cut: r.cut }); pieceSheet(p); } }
+    if (r.isNew) { toast('Added to your wishlist' + (r.price ? ' · ' + money(r.price) : '')); if (p && p.photo) await ensureCut(p.photo, { cut: r.cut }); }
     else toast((p ? p.name : 'Piece') + (r.price ? ' · ' + money(r.price) : '') + ' · updated');
+    if (p && (r.images || []).length > 1) return pickPic(p, r.images, r.isNew);
+    if (p && r.isNew) pieceSheet(p);
   } catch (e) { toast('Couldn’t add it: ' + ((e.d && e.d.detail) || e.message || 'try again')); }
 }
 function draw() {
