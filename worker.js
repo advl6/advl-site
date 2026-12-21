@@ -153,8 +153,9 @@ async function closet(request, env, url) {
       return J({ key });
     }
     if (M === 'GET') {
-      const o = await env.PHOTOS.get(key); if (!o) return new Response('not found', { status: 404 });
-      return new Response(o.body, { headers: { 'content-type': o.httpMetadata?.contentType || 'image/png', 'cache-control': 'private, max-age=31536000, immutable', etag: o.httpEtag } });
+      const inm = request.headers.get('if-none-match'); const o = await env.PHOTOS.get(key, inm ? { onlyIf: { etagDoesNotMatch: inm.replace(/^W\/|"/g, '') } } : undefined); if (!o) return new Response('not found', { status: 404 });
+      if (!('body' in o) || !o.body) return new Response(null, { status: 304, headers: { etag: o.httpEtag } });
+      return new Response(o.body, { headers: { 'content-type': o.httpMetadata?.contentType || 'image/png', 'cache-control': 'private, no-cache', etag: o.httpEtag } });
     }
     if (M === 'DELETE') { await env.PHOTOS.delete(key); return J({ ok: true }); }
   }
