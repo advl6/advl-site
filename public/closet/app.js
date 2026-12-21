@@ -26,7 +26,7 @@ const HOME = { lat: 37.79, lon: -122.42 };  // Hyde & Post, for the feels-like i
 
 const S = { tab: 'closet', sec: 'closet', cat: 'all', out: 'sell', mode: 'wire', wear: {}, acc: [], fit: {}, fitId: null, d: null, wx: {} };
 const P = id => S.d.pieces.find(p => p.id === id);
-const pic = (p, cls = 'ph') => p && p.photo ? `<img class="${cls}" src="/api/closet/photo/${esc(p.photo.slice(2))}" alt="${esc(p.name)}" loading="lazy" decoding="async">` : `<span class="sw" style="background:${esc(p && p.color || '#E0D3BA')}" aria-label="${esc(p ? p.name : '')}"></span>`;
+const pic = (p, cls = 'ph') => p && p.photo ? `<img class="${cls}" src="/api/closet/photo/${esc(p.photo.slice(2))}" alt="${esc(p.name)}" loading="lazy" decoding="async">` : p && /^https:/.test(p.src || '') ? `<img class="${cls}" src="${esc(p.src)}" alt="${esc(p.name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : `<span class="sw" style="background:${esc(p && p.color || '#E0D3BA')}" aria-label="${esc(p ? p.name : '')}"></span>`;
 const inWash = id => S.d.wash.some(w => w.id === id);
 const drop = '<svg class="drop" viewBox="0 0 16 16" aria-label="in the wash"><path d="M8 1C8 1 3 7 3 10a5 5 0 0 0 10 0C13 7 8 1 8 1Z" fill="#E62CC0"/></svg>';
 const dayStr = (k = 0) => { const d = new Date(); d.setDate(d.getDate() + k); return d.toLocaleDateString('en-CA'); };
@@ -76,7 +76,7 @@ async function shared(raw) {
   try {
     const r = await post('share', d); await load(); draw();
     const p = S.d.pieces.find(x => x.id === r.id);
-    if (r.isNew) { toast('Added to your wishlist' + (r.price ? ' · ' + money(r.price) : '')); if (p) { if (p.photo) await ensureCut(p.photo, { cut: r.cut }); pieceSheet(p); } }
+    if (r.isNew) { toast('Added to your wishlist' + (r.price ? ' · ' + money(r.price) : '') + (r.picErr === 'none' ? ' · no picture on that page' : r.picErr ? ' · the shop kept its picture, showing it from the listing' : '')); if (p) { if (p.photo) await ensureCut(p.photo, { cut: r.cut }); pieceSheet(p); } }
     else toast((p ? p.name : 'Piece') + (r.price ? ' · ' + money(r.price) : '') + ' · updated');
   } catch (e) { toast('Couldn’t add it: ' + ((e.d && e.d.detail) || e.message || 'try again')); }
 }

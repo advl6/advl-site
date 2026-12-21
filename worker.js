@@ -275,12 +275,12 @@ const squash = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 function shopName(s) { return String(s || '').replace(/\b(us|usa|uk|eu|ca|au)\b/gi, ' ').replace(/\b(official|online|store|shop|site|website|boutique)\b/gi, ' ').replace(/\s+/g, ' ').trim(); }
 function hostShop(host) { const h = String(host || '').replace(/^(www|shop|store|us|en)\./, '').split('.')[0]; return h ? h[0].toUpperCase() + h.slice(1) : ''; }
 function cleanListing(title, site, host) {
-  let name = String(title || '').trim(), shop = String(site || '').trim();
+  let name = String(title || '').replace(/\{\{[^}]*\}\}|\[\[[^\]]*\]\]/g, ' ').replace(/\s+/g, ' ').trim(), shop = String(site || '').replace(/\{\{[^}]*\}\}/g, ' ').trim();   // pages sometimes leave template text in, like {{Country}}
   const looksHost = x => /^[\w-]+(\.[\w-]+)+$/.test(x);
   const parts = name.split(/\s+[|–—]\s+|\s+-\s+(?=[^-]*$)/);
   if (parts.length > 1) {
-    const h = squash(host).replace(/^www/, ''), keep = [], drop = [];
-    parts.forEach((p, i) => { const q = squash(shopName(p)); (i > 0 && (SHOPWORDS.test(p) || (q && (h.includes(q) || q.includes(squash(shopName(shop)) || '\u0000'))))) ? drop.push(p) : keep.push(p); });
+    const h = squash(host).replace(/^www/, ''), hl = squash(hostShop(host)), keep = [], drop = [];
+    parts.forEach((p, i) => { const q = squash(shopName(p)); (i > 0 && (SHOPWORDS.test(p) || (q && (h.includes(q) || q.includes(squash(shopName(shop)) || '\u0000') || (hl.length > 2 && q.startsWith(hl)))))) ? drop.push(p) : keep.push(p); });
     if (keep.length && drop.length) { name = keep.join(' - '); if (!shop || looksHost(shop) || SHOPWORDS.test(shop)) shop = shopName(drop[0]); }
   }
   name = name.replace(/^(buy|shop)\s+/i, '').replace(/\s+(online|for (women|men))$/i, '').trim();
@@ -339,19 +339,24 @@ async function share(env, b) {
   const x = { price: num(b.price), was: num(b.was), cur: /^[A-Z]{3}$/.test(b.cur || '') ? b.cur : 'USD', stock: avail, size_stock: null };
   const key = x => { try { const v = new URL(x); return v.origin + v.pathname.replace(/\/$/, ''); } catch (e) { return ''; } };   // D1 refuses long LIKE patterns: match in code
   let p = (await DB.prepare("SELECT * FROM pieces WHERE url IS NOT NULL AND url != '' ORDER BY created DESC").all()).results.find(r => r.url === u.toString() || key(r.url) === base) || null;
+  if (p && !p.photo && /^https:/.test(b.image || '')) {   // a piece with no picture yet: try again, else remember the listing's
+    const pic = await cutTo(env, p.id, b.image, false).catch(() => null);
+    if (pic && pic.key && !pic.error) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, p.id).run(); else await DB.prepare('UPDATE pieces SET src=? WHERE id=?').bind(b.image, p.id).run();
+  }
   if (p) { const w = x.price != null || x.stock ? await checkOne(env, p, true, x).catch(e => ({ err: String(e.message || e) })) : null; return { id: p.id, name: p.name, isNew: false, price: x.price, watch: w }; }
   const id = rid(9), name = c.name || 'Untitled piece', sec = b.sec === 'closet' ? 'closet' : 'wish';
   await DB.prepare('INSERT INTO pieces (id,name,cat,sec,kind,shop,price,url,created) VALUES (?,?,?,?,?,?,?,?,?)')
     .bind(id, name, catOf(name + ' ' + (b.kind || '')), sec, 'sell', c.shop || null, x.price != null ? money(x.price, x.cur) : null, u.toString(), Date.now()).run();
   let pic = null;
-  if (/^https:/.test(b.image || '')) { pic = await cutTo(env, id, b.image, false).catch(() => null); if (pic && pic.key && !pic.error) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, id).run(); }
+  if (/^https:/.test(b.image || '')) { pic = await cutTo(env, id, b.image, false).catch(() => null); if (pic && pic.key && !pic.error) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, id).run();
+    else await DB.prepare('UPDATE pieces SET src=? WHERE id=?').bind(b.image, id).run(); }   // the shop wouldn't hand the picture to the server: the app shows it from the listing
   p = await DB.prepare('SELECT * FROM pieces WHERE id=?').bind(id).first();
   if (sec === 'wish' && (x.price != null || x.stock)) await checkOne(env, p, false, x).catch(() => {});
-  return { id, name, isNew: true, price: x.price, cut: pic ? pic.cut : null };
+  return { id, name, isNew: true, price: x.price, cut: pic ? pic.cut : null, picErr: !b.image ? 'none' : pic && pic.key && !pic.error ? null : (pic && pic.error) || 'fetch' };
 }
 /* once: tidy the names and shops of pieces added before the clean-up */
 async function tidyOnce(env) {
-  if (await kvGet(env, 'tidy1')) return; await kvSet(env, 'tidy1', '1');
+  if (await kvGet(env, 'tidy2')) return; await kvSet(env, 'tidy2', '1');
   const rows = (await env.DB.prepare("SELECT id,name,shop,url FROM pieces WHERE url IS NOT NULL AND url != ''").all()).results;
   for (const r of rows) { let h = ''; try { h = new URL(r.url).hostname; } catch (e) {}
     const c = cleanListing(r.name, r.shop, h); if (c.name !== r.name || c.shop !== r.shop) await env.DB.prepare('UPDATE pieces SET name=?,shop=? WHERE id=?').bind(c.name, c.shop || null, r.id).run(); }
