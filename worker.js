@@ -30,10 +30,14 @@ export default {
     // every 15 minutes: the check-in and the wishlist round-up at the times she set (settings ⋯), and a few wishlist links each hour
     ctx.waitUntil((async () => {
       await schema(env);
-      const pr = await prefs(env), now = hhmm(), today = day();
-      if (pr.morningOn && due(pr.morning, now) && (await kvGet(env, 'sent_morning')) !== today) { await kvSet(env, 'sent_morning', today); await morning(env).catch(() => {}); }
-      if (pr.wishAt !== 'now' && due(pr.wishAt, now) && (await kvGet(env, 'sent_wish')) !== today) { await kvSet(env, 'sent_wish', today); await wishRoundup(env).catch(() => {}); }
-      if (+now.slice(3) < 15) await watchAll(env).catch(() => {});
+      const all = await users(env), now = hhmm(), today = day();
+      for (const uid of ['', ...Object.keys(all).filter(k => !all[k].closed)]) {   // Ariana's closet, then each friend's
+        const e = scope(env, uid); try { await schema(e); } catch (x) { continue; }
+        const pr = await prefs(e);
+        if (pr.morningOn && due(pr.morning, now) && (await kvGet(e, 'sent_morning')) !== today) { await kvSet(e, 'sent_morning', today); await morning(e).catch(() => {}); }
+        if (pr.wishAt !== 'now' && due(pr.wishAt, now) && (await kvGet(e, 'sent_wish')) !== today) { await kvSet(e, 'sent_wish', today); await wishRoundup(e).catch(() => {}); }
+        if (+now.slice(3) < 15) await watchAll(e).catch(() => {});
+      }
     })());
   }
 };
@@ -48,9 +52,10 @@ const rid = (n = 12) => b64u(crypto.getRandomValues(new Uint8Array(n)));
 const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
 const day = (ms = Date.now(), add = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms + add * 864e5));
 
-let ready = null;
+const ready = {};
 function schema(env) {
-  return ready = ready || env.DB.batch([
+  const u = env.UID || '';
+  return ready[u] = ready[u] || env.DB.batch([
     `CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)`,
     `CREATE TABLE IF NOT EXISTS pieces (id TEXT PRIMARY KEY, name TEXT, cat TEXT, sec TEXT, kind TEXT, note TEXT, color TEXT, photo TEXT, shop TEXT, price TEXT, url TEXT, size TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS wash (id TEXT PRIMARY KEY, since TEXT)`,
@@ -59,10 +64,39 @@ function schema(env) {
     `CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, sub TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS watch (id TEXT PRIMARY KEY, price REAL, was REAL, cur TEXT, low REAL, high REAL, stock TEXT, size_stock TEXT, ev TEXT, evt INTEGER, checked INTEGER, err TEXT)`,
     `CREATE TABLE IF NOT EXISTS hist (id TEXT, t INTEGER, price REAL)`
-  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN src TEXT').run().catch(() => {})).catch(e => { ready = null; throw e; });
+  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN src TEXT').run().catch(() => {})).catch(e => { ready[u] = null; throw e; });
 }
 const kvGet = async (env, k) => (await env.DB.prepare('SELECT v FROM kv WHERE k=?').bind(k).first())?.v ?? null;
 const kvSet = (env, k, v) => env.DB.prepare('INSERT INTO kv (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').bind(k, v).run();
+
+/* ---------- closets for other people (12/21, Ariana: invite codes) ----------
+   Ariana's closet is the original tables and photo keys, unchanged (uid ''). Each friend's closet gets its own tables (u_<uid>_pieces …) and photo keys (u/<uid>/…):
+   scope() hands every function an env whose DB and PHOTOS quietly use that closet's tables and keys, so the rest of the code stays as it was.
+   Sign-in, invite codes, the friends list and limits live in Ariana's kv (the base env). */
+const TABLES = /\b(FROM|INTO|UPDATE|JOIN|TABLE IF NOT EXISTS|TABLE)\s+(kv|pieces|wash|outfits|plan|subs|watch|hist)\b/g;
+const QUAL = /\b(pieces|wash|outfits|plan|watch|hist)\.(?=[a-z_])/g;   // table-qualified columns (pieces.src)
+function scope(env, uid) {
+  if (!uid) return env;
+  const pre = 'u_' + uid + '_', kp = 'u/' + uid + '/', R = env.PHOTOS, D = env.DB;
+  const DB = { prepare: q => D.prepare(q.replace(TABLES, (m, k, t) => k + ' ' + pre + t).replace(QUAL, (m, t) => pre + t + '.')), batch: a => D.batch(a) };
+  const PHOTOS = { get: (k, o) => R.get(kp + k, o), head: k => R.head(kp + k), put: (k, v, o) => R.put(kp + k, v, o), delete: k => R.delete(Array.isArray(k) ? k.map(x => kp + x) : kp + k) };
+  return { ...env, DB, PHOTOS, UID: uid };
+}
+const users = async env => { try { return JSON.parse(await kvGet(env, 'users') || '{}'); } catch (e) { return {}; } };
+const LIMITS = { draw: 20, cut: 40 };
+async function limits(env) { try { return { ...LIMITS, ...JSON.parse(await kvGet(env, 'limits') || '{}') }; } catch (e) { return { ...LIMITS }; } }
+/* a friend's daily allowance of drawn pictures and cut-outs (Ariana's closet has none); counted in the closet's own kv per day */
+async function spend(genv, env, kind) {
+  if (!env.UID) return true;
+  const lim = (await limits(genv))[kind], k = 'use:' + day(), u = JSON.parse(await kvGet(env, k) || '{}');
+  if ((u[kind] || 0) >= lim) return false;
+  u[kind] = (u[kind] || 0) + 1; await kvSet(env, k, JSON.stringify(u)); return true;
+}
+async function dropCloset(env, uid) {   // closing a friend's closet removes its tables and photos
+  const pre = 'u_' + uid + '_';
+  for (const t of ['kv', 'pieces', 'wash', 'outfits', 'plan', 'subs', 'watch', 'hist']) await env.DB.prepare(`DROP TABLE IF EXISTS ${pre}${t}`).run().catch(() => {});
+  let cur; do { const l = await env.PHOTOS.list({ prefix: 'u/' + uid + '/', cursor: cur }); if (l.objects.length) await env.PHOTOS.delete(l.objects.map(o => o.key)); cur = l.truncated ? l.cursor : null; } while (cur);
+}
 
 /* ---------- sign-in: a passphrase (PBKDF2), a signed session cookie that lasts a year ---------- */
 async function hashPass(pass, salt) {
@@ -75,25 +109,29 @@ async function hmac(env, msg) {
   const key = await crypto.subtle.importKey('raw', enc.encode(sec), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return b64u(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
 }
-async function session(env) {
-  const exp = Date.now() + 400 * 864e5, body = exp + '.' + rid(9) + '.' + (await kvGet(env, 'pass_ver') || '1');
+async function session(env, uid) {   // Ariana's cookie keeps its old shape; a friend's carries their closet id
+  const ver = uid ? String(((await users(env))[uid] || {}).ver || 1) : (await kvGet(env, 'pass_ver') || '1');
+  const exp = Date.now() + 400 * 864e5, body = exp + '.' + rid(9) + '.' + ver + (uid ? '.' + uid : '');
   return `cs=${body}.${await hmac(env, body)}; Path=/; Max-Age=${400 * 86400}; HttpOnly; Secure; SameSite=Lax`;
 }
+/* who is signed in: '' for Ariana, a closet id for a friend, false for nobody */
 async function signedIn(request, env) {
   const m = /(?:^|;\s*)cs=([^;]+)/.exec(request.headers.get('cookie') || ''); if (!m) return false;
-  const p = m[1].split('.'); if (p.length !== 4) return false;
-  const body = p.slice(0, 3).join('.');
-  if (+p[0] < Date.now() || p[2] !== (await kvGet(env, 'pass_ver') || '1')) return false;
-  return (await hmac(env, body)) === p[3];
+  const p = m[1].split('.'); if (p.length !== 4 && p.length !== 5) return false;
+  const body = p.slice(0, -1).join('.'), uid = p.length === 5 ? p[3] : '';
+  if (+p[0] < Date.now()) return false;
+  if (uid) { const u = (await users(env))[uid]; if (!u || u.closed || p[2] !== String(u.ver || 1)) return false; }
+  else if (p[2] !== (await kvGet(env, 'pass_ver') || '1')) return false;
+  return (await hmac(env, body)) === p[p.length - 1] ? uid : false;
 }
-async function throttle(env) {
-  const f = JSON.parse(await kvGet(env, 'fails') || '{"n":0,"t":0}');
+async function throttle(env, who = '') {
+  const f = JSON.parse(await kvGet(env, 'fails' + who) || '{"n":0,"t":0}');
   if (f.n >= 5 && Date.now() - f.t < 15 * 60e3) return f;
   return null;
 }
-async function failed(env) {
-  const f = JSON.parse(await kvGet(env, 'fails') || '{"n":0,"t":0}');
-  await kvSet(env, 'fails', JSON.stringify({ n: Date.now() - f.t > 15 * 60e3 ? 1 : f.n + 1, t: Date.now() }));
+async function failed(env, who = '') {
+  const f = JSON.parse(await kvGet(env, 'fails' + who) || '{"n":0,"t":0}');
+  await kvSet(env, 'fails' + who, JSON.stringify({ n: Date.now() - f.t > 15 * 60e3 ? 1 : f.n + 1, t: Date.now() }));
 }
 
 /* ---------- the API ---------- */
@@ -103,7 +141,7 @@ async function closet(request, env, url) {
   const body = async () => { try { return await request.json(); } catch (e) { return {}; } };
   if (M !== 'GET' && request.headers.get('x-closet') !== '1') return J({ error: 'header' }, 400);  // blocks cross-site form posts
 
-  if (path === 'me') return J({ setup: !!(await kvGet(env, 'pass_hash')), in: await signedIn(request, env) });
+  if (path === 'me') { const u = await signedIn(request, env); return J({ setup: !!(await kvGet(env, 'pass_hash')), in: u !== false, owner: u === '', name: u ? ((await users(env))[u] || {}).name : u === '' ? 'advl' : null }); }
   if (path === 'setup' && M === 'POST') {
     if (await kvGet(env, 'pass_hash')) return J({ error: 'done' }, 409);
     if (await throttle(env)) return J({ error: 'wait' }, 429);
@@ -113,18 +151,67 @@ async function closet(request, env, url) {
     const salt = rid(16); await kvSet(env, 'pass_salt', salt); await kvSet(env, 'pass_hash', await hashPass(b.pass, salt)); await kvSet(env, 'pass_ver', '1');
     return J({ ok: true }, 200, { 'set-cookie': await session(env) });
   }
-  if (path === 'login' && M === 'POST') {
+  if (path === 'login' && M === 'POST') {   // name + passphrase: 'advl' (or no name) is Ariana's closet, any other name a friend's
+    const b = await body(), name = String(b.name || '').trim().toLowerCase();
+    if (name && name !== 'advl' && name !== 'advl closet') {
+      const all = await users(env), uid = Object.keys(all).find(k => !all[k].closed && all[k].name.toLowerCase() === name), who = ':' + (uid || name.slice(0, 40));
+      const w = await throttle(env, who); if (w) return J({ error: 'wait', until: w.t + 15 * 60e3 }, 429);
+      if (!uid || (await hashPass(String(b.pass || ''), all[uid].salt)) !== all[uid].hash) { await failed(env, who); return J({ error: 'pass' }, 403); }
+      await kvSet(env, 'fails' + who, '{"n":0,"t":0}');
+      return J({ ok: true }, 200, { 'set-cookie': await session(env, uid) });
+    }
     const w = await throttle(env); if (w) return J({ error: 'wait', until: w.t + 15 * 60e3 }, 429);
-    const b = await body(), salt = await kvGet(env, 'pass_salt');
+    const salt = await kvGet(env, 'pass_salt');
     if (!salt || (await hashPass(String(b.pass || ''), salt)) !== await kvGet(env, 'pass_hash')) { await failed(env); return J({ error: 'pass' }, 403); }
     await kvSet(env, 'fails', '{"n":0,"t":0}');
     return J({ ok: true }, 200, { 'set-cookie': await session(env) });
   }
+  if ((path === 'code' || path === 'join') && M === 'POST') {   // an invite code opens one new closet, once
+    const b = await body(), code = String(b.code || '').trim().toUpperCase(), who = ':code';
+    const w = await throttle(env, who); if (w) return J({ error: 'wait' }, 429);
+    const inv = JSON.parse(await kvGet(env, 'invites') || '[]'), it = inv.find(x => x.code === code && !x.used && !x.revoked);
+    if (!it) { await failed(env, who); return J({ error: 'code' }, 403); }
+    if (path === 'code') return J({ ok: true });
+    const name = String(b.name || '').trim().slice(0, 40), all = await users(env);
+    if (!name) return J({ error: 'name' }, 400);
+    if (name.toLowerCase() === 'advl' || Object.values(all).some(u => !u.closed && u.name.toLowerCase() === name.toLowerCase())) return J({ error: 'taken' }, 409);
+    if (String(b.pass || '').length < 10) return J({ error: 'short' }, 400);
+    let uid; do { uid = [...crypto.getRandomValues(new Uint8Array(8))].map(x => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32]).join(''); } while (all[uid]);
+    const salt = rid(16); all[uid] = { name, salt, hash: await hashPass(b.pass, salt), ver: 1, created: Date.now(), code };
+    it.used = uid; it.usedAt = Date.now();
+    await kvSet(env, 'users', JSON.stringify(all)); await kvSet(env, 'invites', JSON.stringify(inv)); await schema(scope(env, uid));
+    return J({ ok: true }, 200, { 'set-cookie': await session(env, uid) });
+  }
   if (path === 'logout' && M === 'POST') return J({ ok: true }, 200, { 'set-cookie': 'cs=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' });
 
-  if (path === 'feed' || path.startsWith('feed/')) return feed(request, env, path, M, body);
+  if (path === 'feed' || path.startsWith('feed/')) {   // a friend's widget adds ?u=<their closet id>
+    const fu = url.searchParams.get('u') || ''; if (fu) { const u = (await users(env))[fu]; if (!u || u.closed) return J({ error: 'off' }, 404); await schema(scope(env, fu)); }
+    return feed(request, scope(env, fu), path, M, body, fu);
+  }
 
-  if (!(await signedIn(request, env))) return J({ error: 'signin' }, 401);
+  const uid = await signedIn(request, env); if (uid === false) return J({ error: 'signin' }, 401);
+  const genv = env;
+  /* Ariana only: invite codes, the closets they opened, the daily limits */
+  if (path.startsWith('invites')) {
+    if (uid !== '') return J({ error: 'no' }, 403);
+    const inv = JSON.parse(await kvGet(genv, 'invites') || '[]'), all = await users(genv), b = M === 'POST' ? await body() : {};
+    if (path === 'invites/new' && M === 'POST') {
+      const W = ['MOSS', 'FERN', 'SAND', 'SAGE', 'PLUM', 'RUST', 'OLIVE', 'CLAY', 'LINEN', 'SILK', 'WOOL', 'DUNE'], A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+      let code; do { code = W[crypto.getRandomValues(new Uint8Array(1))[0] % W.length] + '-' + [...crypto.getRandomValues(new Uint8Array(4))].map(x => A[x % A.length]).join(''); } while (inv.some(x => x.code === code));
+      inv.unshift({ code, made: Date.now() }); await kvSet(genv, 'invites', JSON.stringify(inv));
+    }
+    if (path === 'invites/revoke' && M === 'POST') { const it = inv.find(x => x.code === b.code && !x.used); if (it) { it.revoked = Date.now(); await kvSet(genv, 'invites', JSON.stringify(inv)); } }
+    if (path === 'invites/close' && M === 'POST') {
+      const it = inv.find(x => x.code === b.code && x.used), u = it && all[it.used];
+      if (u && !u.closed) { u.closed = Date.now(); u.ver = (u.ver || 1) + 1; await kvSet(genv, 'users', JSON.stringify(all)); await dropCloset(genv, it.used); }
+    }
+    if (path === 'invites/limits' && M === 'POST') { const l = await limits(genv); for (const k of ['draw', 'cut']) if (b[k] != null) l[k] = Math.max(0, Math.min(500, Math.round(+b[k] || 0))); await kvSet(genv, 'limits', JSON.stringify(l)); }
+    const today = 'use:' + day(), use = {};
+    for (const k of Object.keys(all)) if (!all[k].closed) { try { use[k] = JSON.parse(await kvGet(scope(genv, k), today) || '{}'); } catch (e) { use[k] = {}; } }
+    return J({ invites: inv.map(x => ({ code: x.code, made: x.made, revoked: !!x.revoked, used: !!x.used, name: x.used && all[x.used] ? all[x.used].name : null, usedAt: x.usedAt || null, closed: !!(x.used && all[x.used] && all[x.used].closed) })),
+      limits: await limits(genv), closets: Object.values(all).filter(u => !u.closed).length, today: Object.values(use).reduce((a, u) => ({ draw: a.draw + (u.draw || 0), cut: a.cut + (u.cut || 0) }), { draw: 0, cut: 0 }) });
+  }
+  env = scope(env, uid); if (uid) await schema(env);
   const DB = env.DB;
   await tidyOnce(env).catch(() => {});
 
@@ -134,7 +221,7 @@ async function closet(request, env, url) {
       DB.prepare('SELECT * FROM plan WHERE day >= ? AND day <= ?').bind(day(Date.now(), -14), day(Date.now(), 21)), DB.prepare('SELECT COUNT(*) AS n FROM subs'),
       DB.prepare('SELECT * FROM watch'), DB.prepare('SELECT id,t,price FROM hist WHERE t > ? ORDER BY t').bind(Date.now() - 120 * 864e5)]);
     const hist = {}; for (const r of hi.results) (hist[r.id] = hist[r.id] || []).push([r.t, r.price]);
-    return J({ pieces: p.results, wash: w.results, outfits: o.results.map(x => ({ ...x, pieces: JSON.parse(x.pieces || '[]'), fit: JSON.parse(x.fit || '{}') })), plan: pl.results, subs: s.results[0].n, today: day(), me: await kvGet(env, 'me_photo'), prefs: await prefs(env),
+    return J({ pieces: p.results, wash: w.results, outfits: o.results.map(x => ({ ...x, pieces: JSON.parse(x.pieces || '[]'), fit: JSON.parse(x.fit || '{}') })), plan: pl.results, subs: s.results[0].n, today: day(), me: await kvGet(env, 'me_photo'), prefs: await prefs(env), owner: !uid, name: uid ? ((await users(genv))[uid] || {}).name : 'advl', uid: uid || null, limits: uid ? await limits(genv) : null,
       watch: Object.fromEntries(wa.results.map(r => [r.id, r])), hist });
   }
   if (path === 'piece' && M === 'POST') {
@@ -201,10 +288,11 @@ async function closet(request, env, url) {
     return J({ watch: await checkOne(env, p, false) });
   }
   if (path === 'cutout' && M === 'POST') {   // a shop picture → a cut-out PNG in R2 for this piece
+    if (!(await spend(genv, env, 'cut'))) return J({ error: 'limit', detail: 'today’s limit is reached; it resets at midnight' }, 429);
     const b = await body(), r = await cutTo(env, b.id ? String(b.id) : null, b.url, b.keep);
     return J(r.error ? { error: r.error } : r, r.error ? (r.error === 'url' ? 400 : r.error === 'big' ? 413 : 502) : 200);
   }
-  if (path === 'share' && M === 'POST') return J(await share(env, await body()));
+  if (path === 'share' && M === 'POST') { const b = await body(); if (!(await spend(genv, env, 'cut'))) b.noCut = true; return J(await share(env, b)); }
   if (path === 'setsrc' && M === 'POST') {   // show the listing's own picture (the shop won't hand it to the server)
     const b = await body(); if (!/^https:\/\//.test(b.url || '')) return J({ error: 'url' }, 400);
     await DB.prepare('UPDATE pieces SET src=?, photo=NULL WHERE id=?').bind(String(b.url).slice(0, 1500), String(b.id || '')).run(); return J({ ok: true });
@@ -221,6 +309,7 @@ async function closet(request, env, url) {
     return J({ error: 'none' }, 404);
   }
   if (path === 'recut' && M === 'POST') {   // a picture already saved (pasted or uploaded): take its background away
+    if (!(await spend(genv, env, 'cut'))) return J({ error: 'limit', detail: 'today’s limit is reached; it resets at midnight' }, 429);
     const key = String((await body()).key || ''); if (!/^p\/[\w-]+$/.test(key)) return J({ error: 'key' }, 400);
     const o = await env.PHOTOS.get(key); if (!o) return J({ error: 'missing' }, 404);
     return J(await keepCut(env, key, await o.arrayBuffer(), o.httpMetadata?.contentType || 'image/jpeg'));
@@ -249,6 +338,7 @@ async function closet(request, env, url) {
     return J({ items: (d.results || []).map(x => ({ thumb: x.thumbnail && x.thumbnail.src, src: x.properties && x.properties.url || x.thumbnail && x.thumbnail.src, page: x.url, title: x.title, site: x.source })).filter(x => x.thumb && /^https:/.test(x.src || '')).slice(0, 9) });
   }
   if (path === 'describe' && M === 'POST') {  // words → a sketch, wireframe or render of that one garment → checked → a cut-out PNG
+    if (!(await spend(genv, env, 'draw'))) return J({ error: 'limit', detail: 'today’s limit is reached; it resets at midnight' }, 429);
     const b = await body(), style = STYLES[b.style] ? b.style : 'sketch';
     const g = { type: clip(b.type, 40), colour: clip(b.colour, 30), shape: clip(b.shape, 40), cat: clip(b.cat, 20), spec: String(b.spec || b.text || '').trim().slice(0, 700) };
     if (!g.spec && !g.type) return J({ error: 'text' }, 400);
@@ -369,7 +459,7 @@ async function share(env, b) {
   const key = x => { try { const v = new URL(x); return v.origin + v.pathname.replace(/\/$/, ''); } catch (e) { return ''; } };   // D1 refuses long LIKE patterns: match in code
   let p = (await DB.prepare("SELECT * FROM pieces WHERE url IS NOT NULL AND url != '' ORDER BY created DESC").all()).results.find(r => r.url === u.toString() || key(r.url) === base) || null;
   if (p && !p.photo && /^https:/.test(b.image || '')) {   // a piece with no picture yet: try again, else remember the listing's
-    const pic = await cutTo(env, p.id, b.image, false).catch(() => null);
+    const pic = b.noCut ? null : await cutTo(env, p.id, b.image, false).catch(() => null);
     if (pic && pic.key && !pic.error) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, p.id).run(); else await DB.prepare('UPDATE pieces SET src=? WHERE id=?').bind(b.image, p.id).run();
   }
   if (p) { const w = x.price != null || x.stock ? await checkOne(env, p, true, x).catch(e => ({ err: String(e.message || e) })) : null; return { id: p.id, name: p.name, isNew: false, price: x.price, watch: w, images }; }
@@ -377,7 +467,7 @@ async function share(env, b) {
   await DB.prepare('INSERT INTO pieces (id,name,cat,sec,kind,shop,price,url,created) VALUES (?,?,?,?,?,?,?,?,?)')
     .bind(id, name, catOf(name + ' ' + (b.kind || '')), sec, 'sell', c.shop || null, x.price != null ? money(x.price, x.cur) : null, u.toString(), Date.now()).run();
   let pic = null;
-  if (/^https:/.test(b.image || '')) { pic = await cutTo(env, id, b.image, false).catch(() => null); if (pic && pic.key && !pic.error) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, id).run();
+  if (/^https:/.test(b.image || '') && !b.noCut) { pic = await cutTo(env, id, b.image, false).catch(() => null); if (pic && pic.key && !pic.error) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, id).run();
     else await DB.prepare('UPDATE pieces SET src=? WHERE id=?').bind(b.image, id).run(); }   // the shop wouldn't hand the picture to the server: the app shows it from the listing
   p = await DB.prepare('SELECT * FROM pieces WHERE id=?').bind(id).first();
   if (sec === 'wish' && (x.price != null || x.stock)) await checkOne(env, p, false, x).catch(() => {});

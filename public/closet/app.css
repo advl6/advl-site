@@ -165,3 +165,11 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .doll{overflow:hidden;border-radius:18px}
 .rail,.lg,.wx,.btns,.zr,.tz{position:relative;z-index:6}
 .zr{display:flex;align-items:center;gap:8px;padding:10px 22px 0;font-size:14px;color:var(--mut)}.zr span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* sign in with an invite code; invite codes in settings (12/21) */
+.gate{min-height:auto;padding-top:14vh}.gate2{padding-top:28px;padding-bottom:40px}.gate2 .k{font:400 15px 'JetBrains Mono',monospace;color:var(--acc);margin-bottom:8px}
+.inv{display:flex;align-items:center;gap:8px;background:var(--tile);border-radius:16px;padding:11px 12px;margin-bottom:8px;font-size:14px}
+.inv b{font:500 15px 'JetBrains Mono',monospace;letter-spacing:.05em}.inv .tx{flex:1;min-width:0;color:var(--mut)}.inv em{font-style:normal;color:var(--ink);font-weight:600}
+.mini{flex:none;border:1px solid var(--line);border-radius:999px;padding:6px 11px;font-size:13px;min-height:32px}
+.lim{display:flex;justify-content:space-between;align-items:center;background:var(--tile);border-radius:16px;padding:9px 12px;margin-bottom:8px;font-size:15px}
+.lim .st{display:flex;gap:10px;align-items:center}

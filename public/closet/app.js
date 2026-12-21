@@ -8,6 +8,7 @@ async function api(path, opt = {}) {
   const r = await fetch('/api/closet/' + path, { credentials: 'same-origin', ...opt, headers: { 'x-closet': '1', ...(opt.json ? { 'content-type': 'application/json' } : {}), ...(opt.headers || {}) }, body: opt.json ? JSON.stringify(opt.json) : opt.body });
   let d = {}; try { d = await r.json(); } catch (e) {}
   if (r.status === 401 && path !== 'me') { gate(true); throw new Error('signin'); }
+  if (r.status === 429 && d.error === 'limit') toast('Today’s limit is reached. It resets at midnight.');
   if (!r.ok) { const e = new Error(d.error || 'error'); e.d = d; e.status = r.status; throw e; }
   return d;
 }
@@ -41,21 +42,40 @@ async function boot() {
 function gate(kind) {
   if (kind === true) kind = 'login';
   $('#tabs').hidden = true; $('#more').hidden = true; $('#title').textContent = '// closet';
-  const setup = kind === 'setup';
-  main.innerHTML = `<form class="gate" id="gate" autocomplete="on"><h1>advl closet</h1>
-    <p>${setup ? 'First time here: enter the setup code from our chat, then choose a passphrase. Your phone can save it, so you only type it once.' : 'Sign in with your passphrase.'}</p>
-    <input type="text" name="username" value="advl closet" autocomplete="username" hidden>
-    ${setup ? '<label class="fld"><span>setup code</span><input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>' : ''}
+  const setup = kind === 'setup', join = kind && kind.join;
+  let last = ''; try { last = localStorage.getItem('advl-closet-name') || ''; } catch (e) {}
+  main.innerHTML = join ? `<form class="gate" id="gate" autocomplete="on"><h1>your closet</h1>
+    <p>This code opens a closet of your own. Your closet is private to you. It’s hosted on Ariana’s advl.studio.</p>
+    <label class="fld"><span>your name</span><input id="uname" name="username" autocomplete="username" autocapitalize="words" required maxlength="40"></label>
+    <label class="fld"><span>choose a passphrase (10 characters or more)</span><input id="pass" type="password" autocomplete="new-password" required minlength="10"></label>
+    <label class="fld"><span>again</span><input id="pass2" type="password" autocomplete="new-password" required></label>
+    <button class="big p" type="submit">Make my closet</button><p class="err" id="err"></p>
+    <p class="sub" style="margin-top:6px">Write your passphrase down: it can’t be recovered. Sign in with your name and passphrase. Each closet can draw ${join.lim ? join.lim.draw : 20} pictures and make ${join.lim ? join.lim.cut : 40} cut-outs a day.</p></form>`
+  : `<form class="gate" id="gate" autocomplete="on"><h1>advl closet</h1>
+    <p>${setup ? 'First time here: enter the setup code from our chat, then choose a passphrase. Your phone can save it, so you only type it once.' : 'Sign in with your name and passphrase.'}</p>
+    ${setup ? '<input type="text" name="username" value="advl" autocomplete="username" hidden><label class="fld"><span>setup code</span><input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>'
+      : `<label class="fld"><span>name</span><input id="uname" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(last)}" required></label>`}
     <label class="fld"><span>passphrase${setup ? ' (10 characters or more)' : ''}</span><input id="pass" type="password" autocomplete="${setup ? 'new-password' : 'current-password'}" required minlength="${setup ? 10 : 1}"></label>
     ${setup ? '<label class="fld"><span>again</span><input id="pass2" type="password" autocomplete="new-password" required></label>' : ''}
-    <button class="big p" type="submit">${setup ? 'Set up my closet' : 'Sign in'}</button><p class="err" id="err"></p></form>`;
+    <button class="big p" type="submit">${setup ? 'Set up my closet' : 'Sign in'}</button><p class="err" id="err"></p></form>
+    ${setup ? '' : `<form class="gate gate2" id="joinf"><p class="k">// new here?</p><p>Have an invite code from Ariana? Enter it to open a closet of your own.</p>
+    <label class="fld"><span>invite code</span><input id="icode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="MOSS-7Q4K" required></label>
+    <button class="big" type="submit">Open my closet</button><p class="err" id="jerr"></p></form>`}`;
+  const go = async () => { $('#tabs').hidden = false; $('#more').hidden = false; await load(); route(); weather(); };
+  const msg = x => ({ code: setup ? 'That setup code isn’t right.' : 'That invite code isn’t right, or it was already used.', pass: 'That name and passphrase don’t match.', wait: 'Too many tries. Wait 15 minutes, then try again.', short: 'Use 10 characters or more.', done: 'Already set up. Reload to sign in.', taken: 'That name is taken. Try another.', name: 'Write your name.' }[x.message] || 'Something went wrong. Try again.');
   $('#gate').addEventListener('submit', async e => {
     e.preventDefault(); const err = $('#err'); err.textContent = '';
     try {
-      if (setup) { if ($('#pass').value !== $('#pass2').value) { err.textContent = 'The two passphrases don’t match.'; return; } await post('setup', { code: $('#code').value, pass: $('#pass').value }); }
-      else await post('login', { pass: $('#pass').value });
-      $('#tabs').hidden = false; $('#more').hidden = false; await load(); route(); weather();
-    } catch (x) { err.textContent = { code: 'That setup code isn’t right.', pass: 'That passphrase isn’t right.', wait: 'Too many tries. Wait 15 minutes, then try again.', short: 'Use 10 characters or more.', done: 'Already set up. Reload to sign in.' }[x.message] || 'Something went wrong. Try again.'; }
+      if (join) { if ($('#pass').value !== $('#pass2').value) { err.textContent = 'The two passphrases don’t match.'; return; }
+        await post('join', { code: join.code, name: $('#uname').value, pass: $('#pass').value }); try { localStorage.setItem('advl-closet-name', $('#uname').value.trim()); } catch (x) {} }
+      else if (setup) { if ($('#pass').value !== $('#pass2').value) { err.textContent = 'The two passphrases don’t match.'; return; } await post('setup', { code: $('#code').value, pass: $('#pass').value }); }
+      else { await post('login', { name: $('#uname').value, pass: $('#pass').value }); try { localStorage.setItem('advl-closet-name', $('#uname').value.trim()); } catch (x) {} }
+      await go();
+    } catch (x) { err.textContent = msg(x); }
+  });
+  if ($('#joinf')) $('#joinf').addEventListener('submit', async e => {
+    e.preventDefault(); $('#jerr').textContent = ''; const code = $('#icode').value.trim().toUpperCase();
+    try { await post('code', { code }); gate({ join: { code } }); } catch (x) { $('#jerr').textContent = msg(x); }
   });
 }
 async function load() { S.d = await api('all'); $('#tabs').hidden = false; $('#more').hidden = false; }
@@ -511,6 +531,20 @@ function chooser(title, list, multi, done, current = []) {
   $('#sheetIn').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const id = b.dataset.p; if (!multi) { close(); done(id); return; } sel.has(id) ? sel.delete(id) : sel.add(id); b.classList.toggle('on'); });
   if (multi) $('#cdone').onclick = () => { close(); done([...sel]); }; else $('#cnone').onclick = () => { close(); done(null); };
 }
+/* invite codes, limits and closets (Ariana's settings only) */
+async function invWire(act, b) {
+  let d; try { d = act ? await post('invites/' + act, b || {}) : await api('invites'); } catch (e) { $('#invs').innerHTML = '<p class="sub">Couldn’t load the codes. Try again.</p>'; return; }
+  const day = t => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  $('#invs').innerHTML = d.invites.length ? d.invites.map(x => `<div class="inv"><b>${esc(x.code)}</b><span class="tx">${x.closed ? `closed · ${esc(x.name || '')}` : x.used ? `used by <em>${esc(x.name || '')}</em> · ${day(x.usedAt)}` : x.revoked ? 'revoked' : 'not used yet'}</span>
+    ${!x.used && !x.revoked ? `<button class="mini" data-icopy="${esc(x.code)}">copy</button><button class="mini" data-irev="${esc(x.code)}">revoke</button>` : x.used && !x.closed ? `<button class="mini" data-iclose="${esc(x.code)}">close closet</button>` : ''}</div>`).join('') : '<p class="sub">No codes yet.</p>';
+  $('#lims').innerHTML = [['draw', 'pictures drawn'], ['cut', 'cut-outs']].map(([k, n]) => `<div class="lim"><span>${n}</span><span class="st"><button class="mini" data-lim="${k}" data-d="-5" aria-label="fewer ${n}">−</button><b>${d.limits[k]}</b><button class="mini" data-lim="${k}" data-d="5" aria-label="more ${n}">+</button></span></div>`).join('');
+  $('#clos').textContent = `${d.closets} ${d.closets === 1 ? 'closet' : 'closets'} besides yours · today: ${d.today.draw} pictures drawn, ${d.today.cut} cut-outs`;
+  $('#invs').querySelectorAll('[data-icopy]').forEach(x => x.onclick = async () => { try { await navigator.clipboard.writeText(x.dataset.icopy); toast('Copied'); } catch (e) { toast(x.dataset.icopy); } });
+  $('#invs').querySelectorAll('[data-irev]').forEach(x => x.onclick = () => invWire('revoke', { code: x.dataset.irev }));
+  $('#invs').querySelectorAll('[data-iclose]').forEach(x => x.onclick = () => { if (x.dataset.sure) return invWire('close', { code: x.dataset.iclose }); x.dataset.sure = 1; x.textContent = 'tap again: deletes their closet'; });
+  $('#lims').querySelectorAll('[data-lim]').forEach(x => x.onclick = () => invWire('limits', { [x.dataset.lim]: d.limits[x.dataset.lim] + +x.dataset.d }));
+  $('#invnew').onclick = () => invWire('new');
+}
 function settings() {
   const pr = S.d.prefs || { morning: '08:00', morningOn: true, wishAt: 'now' };
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
@@ -523,9 +557,13 @@ function settings() {
     <p class="sub" style="margin:4px 0 12px">Asks about yesterday’s outfit at this time each day.</p>
     <div class="nt"><span>wishlist alerts</span><select id="wmode"><option value="now"${pr.wishAt === 'now' ? ' selected' : ''}>right away</option><option value="at"${pr.wishAt !== 'now' ? ' selected' : ''}>once a day at</option></select><input type="time" id="wtime" step="900" value="${pr.wishAt === 'now' ? '18:00' : pr.wishAt}" ${pr.wishAt === 'now' ? 'hidden' : ''}></div>
     <p class="sub" style="margin:4px 0 0" id="ntmsg">Price, sale and stock alerts. Times are rounded to the quarter hour.</p>
-    <p class="k" style="margin:18px 0 6px">// home screen widget</p>
+    ${S.d.owner ? `<p class="k" style="margin:18px 0 6px">// invite codes</p><p class="sub" style="margin-bottom:8px">Each code opens one new closet, once. Only you see this section.</p><div id="invs"><p class="sub">loading…</p></div>
+    <button class="big p" id="invnew" style="margin-top:6px">+ new invite code</button>
+    <p class="k" style="margin:18px 0 6px">// daily limit per closet</p><div id="lims"></div><p class="sub" style="margin:4px 0 0">Your own closet has no limit. When a friend reaches theirs, the app says so and it resets at midnight.</p>
+    <p class="k" style="margin:18px 0 6px">// closets</p><p class="sub" id="clos"></p>` : `<p class="sub" style="margin:0 0 6px">Signed in as <b>${esc(S.d.name || '')}</b>.</p>`}
+    ${S.d.owner ? '' : '<!--'}<p class="k" style="margin:18px 0 6px">// home screen widget</p>
     <label class="chk" style="margin:0"><input type="checkbox" id="feedon" ${pr.feed ? 'checked' : ''}> share with the widget</label>
-    <p class="sub" style="margin:4px 0 0" id="fdmsg">Lets the Home Screen widget show today’s outfit and your wishlist prices, and tick “wearing it”. The widget can’t sign in, so while this is on anyone who has the widget’s web address can see those too. Your closet, photos and outfits stay private.</p>
+    <p class="sub" style="margin:4px 0 0" id="fdmsg">Lets the Home Screen widget show today’s outfit and your wishlist prices, and tick “wearing it”. The widget can’t sign in, so while this is on anyone who has the widget’s web address can see those too. Your closet, photos and outfits stay private.</p>${S.d.owner ? '' : '-->'}
     <p class="k" style="margin:18px 0 6px">// describe it</p>
     <p class="sub" style="margin-bottom:6px">Every drawing follows these, so the closet matches.</p><div id="dsset">${dstyleHtml()}</div>
     <p class="k" style="margin:18px 0 6px">// your photo for try on</p>
@@ -543,7 +581,8 @@ function settings() {
     try { const r = await post('prefs', { morningOn: $('#mon').checked, morning: $('#mtime').value, wishAt: wm === 'now' ? 'now' : $('#wtime').value }); S.d.prefs = r.prefs; $('#ntmsg').textContent = 'Saved.'; }
     catch (e) { $('#ntmsg').textContent = 'Couldn’t save. Try again.'; }
   };
-  $('#feedon').onchange = async () => { try { const r = await post('prefs', { feed: $('#feedon').checked }); S.d.prefs = r.prefs; $('#fdmsg').textContent = r.prefs.feed ? 'On. The widget can show today’s outfit and wishlist.' : 'Off. The widget shows nothing.'; } catch (e) { $('#fdmsg').textContent = 'Couldn’t save. Try again.'; } };
+  if (S.d.owner) invWire();
+  if ($('#feedon')) $('#feedon').onchange = async () => { try { const r = await post('prefs', { feed: $('#feedon').checked }); S.d.prefs = r.prefs; $('#fdmsg').textContent = r.prefs.feed ? 'On. The widget can show today’s outfit and wishlist.' : 'Off. The widget shows nothing.'; } catch (e) { $('#fdmsg').textContent = 'Couldn’t save. Try again.'; } };
   ['mon', 'mtime', 'wmode', 'wtime'].forEach(id => $('#' + id) && ($('#' + id).onchange = savePrefs));
   $('#mefile').onchange = async e => { const f = e.target.files[0]; if (!f) return; draft = {}; await takePhotoTo(f); };
   $('#signout').onclick = async () => { await post('logout'); close(); gate('login'); };
