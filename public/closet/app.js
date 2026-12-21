@@ -148,9 +148,9 @@ const V = {
   'try on'() {
     const slots = ['coat', 'top', 'bottom', 'shoes', 'bag', 'accessories'], pos = { coat: [14, 66, 46], top: [16, 50, 34], bottom: [42, 42, 40], shoes: [86, 34, 12], bag: [44, 24, 18] };
     const lay = s => { const p = P(S.wear[s]); if (!p) return ''; const [top, w, hgt] = pos[s], dress = s === 'top' && p.cat === 'dresses';
-      return `<div class="lay${p.sec === 'wish' ? ' w' : ''}" data-lay="${p.id}" style="top:${top}%;width:${dress ? 56 : w}%;height:${dress ? 62 : hgt}%;${s === 'bag' ? 'left:78%;' : ''}transform:${fitT(S.fit[p.id])}">${pic(p)}</div>`; };
+      return `<div class="lay${p.sec === 'wish' ? ' w' : ''}${S.cur === p.id ? ' cur' : ''}" data-lay="${p.id}" style="top:${top}%;width:${dress ? 56 : w}%;height:${dress ? 62 : hgt}%;${s === 'bag' ? 'left:78%;' : ''}z-index:${zOf(p.id)};transform:${fitT(S.fit[p.id])}">${pic(p)}</div>`; };
     const accLay = id => { const p = P(id); if (!p) return ''; const [top, w, hgt, left] = accPos(p);
-      return `<div class="lay acc${p.sec === 'wish' ? ' w' : ''}" data-lay="${p.id}" style="top:${top}%;width:${w}%;height:${hgt}%;${left != null ? `left:${left}%;` : ''}transform:${fitT(S.fit[p.id])}">${pic(p)}</div>`; };
+      return `<div class="lay acc${p.sec === 'wish' ? ' w' : ''}${S.cur === p.id ? ' cur' : ''}" data-lay="${p.id}" style="top:${top}%;width:${w}%;height:${hgt}%;${left != null ? `left:${left}%;` : ''}z-index:${zOf(p.id)};transform:${fitT(S.fit[p.id])}">${pic(p)}</div>`; };
     const wishes = worn().map(P).filter(p => p && p.sec === 'wish'), cost = wishes.reduce((n, p) => n + (((S.d.watch || {})[p.id] || {}).price ?? (parseFloat(String(p.price || '').replace(/[^\d.]/g, '')) || 0)), 0);
     const body = S.mode === 'photo' && S.d.me ? `<img src="/api/closet/photo/${esc(S.d.me.slice(2))}" alt="your photo">` : doll();
     const order = ['bottom', 'shoes', 'top', 'coat', 'bag'];
@@ -160,6 +160,7 @@ const V = {
       <div class="rail">${slots.map(s => { if (s === 'accessories') { const a = S.acc.map(P).filter(Boolean), w = a.some(p => p.sec === 'wish');
           return `<button class="rl${w ? ' w' : ''}" data-slot="accessories" aria-label="Choose accessories">${a.length ? pic(a[0]) : '<span class="sub">+</span>'}${a.length > 1 ? `<i class="ac">+${a.length - 1}</i>` : ''}${w ? '<i class="wt">wish</i>' : ''}<small>accessories</small></button>`; }
         const p = S.wear[s] && P(S.wear[s]); return `<button class="rl${p && p.sec === 'wish' ? ' w' : ''}" data-slot="${s}" aria-label="Choose ${s}">${p ? pic(p) : '<span class="sub">+</span>'}${p && p.sec === 'wish' ? '<i class="wt">wish</i>' : ''}<small>${s}</small></button>`; }).join('')}</div></div>
+      ${S.cur && worn().includes(S.cur) ? `<div class="zr"><span>${esc((P(S.cur) || {}).name || '')}</span><button class="sm" data-z="back">to back</button><button class="sm" data-z="front">to front</button></div>` : ''}
       <div class="lg">${wishes.length ? `<span><i></i>from your wishlist${cost ? ' · ' + money(cost) + ' to make this look' : ''}</span>` : '<span>drag to move · pinch to size · twist to turn</span>'}${Object.keys(S.fit).length ? '<button class="lnk" data-refit>reset fit</button>' : ''}</div>
       ${feels != null ? `<div class="wx"><b>feels ${feels}°</b> at its coldest today · ${S.wear.coat ? 'coat on ✓' : feels < 52 ? 'add a coat' : 'no coat needed'}</div>` : ''}
       <div class="btns"><button class="p" data-save>Save outfit</button><button data-planfit>Plan for…</button></div>`;
@@ -610,13 +611,16 @@ async function weather() {
 }
 
 /* ---------- try on: drag to move a piece, pinch to size it, twist to turn it (saved with the outfit) ---------- */
+/* layer order (12/21, Ariana): each piece's place front to back is saved with the outfit as fit.z; until she moves one, bottoms sit under shoes, then top, coat, bag, accessories */
+const ZDEF = { bottom: 1, shoes: 2, top: 3, coat: 4, bag: 5 };
+const zOf = id => { const f = S.fit[id]; if (f && f.z != null) return f.z; const slot = Object.keys(S.wear).find(k => S.wear[k] === id); return slot ? ZDEF[slot] || 3 : 6 + Math.max(0, S.acc.indexOf(id)); };
 const fitT = f => f ? `translate(calc(-50% + ${(f.x * 100).toFixed(2)}cqw), ${(f.y * 100).toFixed(2)}cqh) rotate(${f.r}deg) scale(${f.s})` : 'translateX(-50%)';
 const G = { pts: new Map(), el: null, id: null, start: null };
 document.addEventListener('pointerdown', e => {
   const doll = e.target.closest('#doll'); if (!doll) return;
   const lay = e.target.closest('[data-lay]');
   if (!G.el && !lay) return;
-  if (!G.el) { G.el = lay; G.id = lay.dataset.lay; G.el.classList.add('sel'); }
+  if (!G.el) { G.el = lay; G.id = lay.dataset.lay; G.el.classList.add('sel'); G.tap = S.cur !== G.id; S.cur = G.id; }
   G.pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { doll.setPointerCapture(e.pointerId); } catch (x) {}
   G.start = { f: { x: 0, y: 0, s: 1, r: 0, ...(S.fit[G.id] || {}) }, pts: new Map([...G.pts].map(([k, v]) => [k, { ...v }])), W: doll.clientWidth, H: doll.clientHeight };
   e.preventDefault();
@@ -641,7 +645,7 @@ const lift = e => {
   G.pts.delete(e.pointerId);
   if (G.pts.size) { G.start = { f: { ...S.fit[G.id] }, pts: new Map([...G.pts].map(([k, v]) => [k, { ...v }])), W: G.start.W, H: G.start.H }; G.cur = null; return; }
   G.el.classList.remove('sel'); const moved = !!G.cur; G.el = null; G.cur = null;
-  if (moved && !document.querySelector('[data-refit]')) draw();
+  if (moved && !document.querySelector('[data-refit]') || G.tap || !document.querySelector('.zr')) draw(); G.tap = false;
 };
 document.addEventListener('pointerup', lift); document.addEventListener('pointercancel', lift);
 
@@ -686,6 +690,8 @@ document.addEventListener('click', async e => {
     return;
   }
   if ('refit' in d) { S.fit = {}; return draw(); }
+  if (d.z && S.cur) { const ids = worn().filter(id => P(id)).sort((a, b) => zOf(a) - zOf(b)).filter(id => id !== S.cur);
+    (d.z === 'front' ? [...ids, S.cur] : [S.cur, ...ids]).forEach((id, i) => { S.fit[id] = { x: 0, y: 0, s: 1, r: 0, ...(S.fit[id] || {}), z: i + 1 }; }); return draw(); }
   if ('planfit' in d) { S.tab = 'plan'; draw(); return toast('Save the outfit, then pick a day'); }
   if (d.fit) {
     const o = S.d.outfits.find(x => x.id === d.fit);

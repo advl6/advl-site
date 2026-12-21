@@ -112,7 +112,7 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .ln{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font:12px 'JetBrains Mono',monospace;color:var(--mut)}
 .doll{container-type:size;touch-action:none}
 .lay{pointer-events:auto;cursor:grab;transform-origin:50% 50%;transition:outline-color .9s}
-.lay.sel{outline:1px dashed var(--acc);outline-offset:4px;border-radius:6px}
+.lay.sel .ph,.lay.cur .ph{filter:drop-shadow(0 0 1px var(--acc)) drop-shadow(0 0 5px #5F730066)}
 .lay.w{outline:1.5px dashed var(--wire);outline-offset:3px;border-radius:6px}
 .rl.w,.pick .w{outline:1.5px dashed var(--wire);outline-offset:-1px}
 .pick button{position:relative}
@@ -160,3 +160,8 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .dsl{font-size:15px;color:var(--mut);margin:6px 0 8px}
 #dstp{margin:-4px 0 16px}
 .ck2{display:block;font:400 11px 'JetBrains Mono',monospace;color:var(--acc);margin-top:2px}.ck2.no{color:var(--mut)}
+
+/* try on (12/21): pieces stay inside the stage, so they never cover the rail, the tips or the buttons; the piece last touched gets to front / to back */
+.doll{overflow:hidden;border-radius:18px}
+.rail,.lg,.wx,.btns,.zr,.tz{position:relative;z-index:6}
+.zr{display:flex;align-items:center;gap:8px;padding:10px 22px 0;font-size:14px;color:var(--mut)}.zr span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
