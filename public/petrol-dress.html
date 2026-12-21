@@ -656,11 +656,46 @@ body.cine #levels,body.cine #view,body.cine .wm{display:none}
 }
 
 mark.hl{background:none;color:var(--acc);text-shadow:0 0 12px rgb(207 240 2/.45)}
-.abd,.pjd{display:none}
+.abd,.pjd,.cld{display:none}
 @media (min-width:1024px){
   body[data-route=about] #view{position:fixed;inset:0;margin:0;max-width:none;padding:0}
   body[data-route=about] #view>.lvl,body[data-route=about] #view>h1.big,body[data-route=about] #view>.about{display:none}
   /* Project pages, desktop (tabbed file pane, 01 first): the About pane with one tab per section; text runs as one editor column, the media of the section in view sits beside it */
+  /* 01 advl closet, desktop (Ariana's pick 12/20, mockup V2: C's open wall + B's phone): no pane; title, details and the Home Screen widget stack on the left
+     (Lock Screen, small, medium, large: smallest on top), the demo phone in the middle, her five sections on the right. Laid out on a 1440 x 900 board scaled to the window. */
+  #view:has(.cld){position:fixed;inset:0;margin:0;max-width:none;padding:0}
+  #view:has(.cld)>:not(.cld){display:none!important}
+  .cld{display:block;position:absolute;inset:0;overflow:hidden;animation:pjdIn 1.4s ease}
+  .cld-in{position:absolute;left:50%;top:50%;width:1440px;height:900px;transform:translate(-50%,-50%) scale(var(--k,1))}
+  .cld-h{position:absolute;left:86px;top:104px;margin:0;display:flex;align-items:baseline;gap:18px;font:300 60px/1 var(--f-disp);letter-spacing:-.02em;color:var(--ink)}
+  .cld-h .num{font:300 60px/1 var(--f-mono);color:var(--acc);text-shadow:0 0 18px rgb(207 240 2/.45)}
+  .cld-meta{position:absolute;left:86px;top:184px;margin:0;font:500 11px var(--f-mono);letter-spacing:.2em;text-transform:uppercase;color:var(--ink);opacity:.86}
+  .cld-spec{position:absolute;left:86px;top:224px;margin:0;display:flex;gap:32px;font-size:14px}
+  .cld-spec dt{font:500 9.5px var(--f-mono);letter-spacing:.14em;text-transform:uppercase;opacity:.6;margin-bottom:4px}.cld-spec dd{margin:0}
+  .cld-ws{position:absolute;left:86px;top:296px;display:flex;flex-direction:column;gap:24px;align-items:flex-start}
+  .cld-w{position:relative;flex:none}
+  .cld-w iframe{border:0;display:block;transform:scale(.6);transform-origin:0 0;background:transparent;color-scheme:normal;pointer-events:auto}
+  .cld-w.lock{border-radius:14px;background:rgb(16 16 20/.28);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+  .cld-w:not(.lock) iframe{border-radius:22px;box-shadow:0 14px 34px rgb(0 0 0/.28)}
+  .cld-w .cm{position:absolute;width:9px;height:9px;border:1.2px solid var(--acc);opacity:.85;pointer-events:none}
+  .cld-w .cm.a{left:-7px;top:-7px;border-right:0;border-bottom:0}.cld-w .cm.b{right:-7px;top:-7px;border-left:0;border-bottom:0}.cld-w .cm.c{left:-7px;bottom:-7px;border-right:0;border-top:0}.cld-w .cm.d{right:-7px;bottom:-7px;border-left:0;border-top:0}
+  .cld-sz{position:absolute;left:calc(100% + 18px);top:0;white-space:nowrap;font:400 10.5px/1 var(--f-mono);color:var(--ink);opacity:.6}
+  .cld-cp{position:absolute;left:325px;top:802px;display:flex;gap:8px;align-items:center;font:400 11.5px var(--f-mono);color:var(--acc);white-space:nowrap}
+  .cld-cp button{all:unset;cursor:pointer;opacity:.55;padding-bottom:3px;border-bottom:1px solid transparent;transition:opacity .9s ease,border-color .9s ease}
+  .cld-cp button[aria-pressed=true]{opacity:1;border-bottom-color:var(--acc)}.cld-cp button:hover,.cld-cp button:focus-visible{opacity:.9}
+  .cld .iph{position:absolute;left:592px;top:104px;--s:.738;margin:0}
+  .cld-home{position:absolute;inset:0;z-index:1;background:#2a2530 url(img/lotbg/04.webp) center/cover;opacity:0;visibility:hidden;transition:opacity 1.2s ease,visibility 0s 1.2s;cursor:pointer}
+  .cld-home.on{opacity:1;visibility:visible;transition:opacity 1.2s ease}
+  .cld-home .hs-t{position:absolute;left:0;right:0;top:calc(20px*var(--s));display:flex;justify-content:space-between;padding:0 calc(40px*var(--s));font:600 calc(17px*var(--s)) var(--f-body);color:#fff}
+  .cld-home .lk-c{position:absolute;left:0;right:0;top:calc(120px*var(--s));text-align:center;color:#fff;text-shadow:0 2px 18px rgb(0 0 0/.2)}
+  .cld-home .lk-c b{display:block;font:300 calc(96px*var(--s))/1 var(--f-disp);letter-spacing:-.02em}
+  .cld-home .lk-c span{font:500 calc(19px*var(--s)) var(--f-body)}
+  .cld-home .hw{position:absolute;transform-origin:0 0}
+  .cld-home .hw iframe{border:0;display:block;background:transparent;transform:none;color-scheme:normal}
+  .cld-home .bar{position:absolute;left:50%;bottom:calc(10px*var(--s));width:calc(150px*var(--s));height:calc(5px*var(--s));border-radius:9px;background:#fff;transform:translateX(-50%)}
+  .cld-s{position:absolute;left:1008px;top:104px;width:340px;margin:0}
+  .cld-s dt{font:400 12px var(--f-mono);color:var(--acc);margin:0 0 8px}
+  .cld-s dd{margin:0 0 24px;font-size:14px;line-height:1.65;color:var(--ink);opacity:.92}
   #view:has(.pjd){position:fixed;inset:0;margin:0;max-width:none;padding:0}
   #view:has(.pjd)>:not(.pjd){display:none!important}
   .pjd{display:block}
@@ -1126,6 +1161,29 @@ function pjDesk(p){if(p.gallery)return pjGal(p);let n=0;const row=(t,x)=>`<div c
     const side=t.secs.map((s,si)=>s.media.length?`<div class="pjd-pv${si===0||!t.secs[0].media.length&&si===t.secs.findIndex(x=>x.media.length)?' on':''}" data-s="${si}"><p class="pjd-cap">see('${esc((s.h||t.f.replace(/\.\w+$/,'')).toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,''))}')</p>${A.blocks(s.media)}</div>`:'').join('');
     return `<section class="pjd-tab${ti?'':' on'}${t.hero?' hero':''}${t.wide?' wide':''}${t.narrow?' narrow':''}${t.center?' center':''}${t.slim?' slim':''}${t.tw?' tw':''}" data-t="${ti}"${t.sw&&side?` style="grid-template-columns:min(${t.sw[0]}vw,${t.sw[1]}px) minmax(0,1fr)"`:''} role="tabpanel" aria-label="${esc(t.f)}"${ti?' hidden':''}>${t.hero?`<div class="pjd-hero">${t.hero.t==='viewer'?heroView(t.hero):A.blocks([t.hero])}</div>`:''}<div class="pjd-ed">${head}</div>${t.play?`<aside class="pjd-side">${playLot(t)}</aside>`:side?`<aside class="pjd-side">${side}</aside>`:''}</section>`};
   return `<div class="pjd${p.compact?' compact':''}"><nav class="pjd-tabs" role="tablist" aria-label="${esc(p.t)} files">${p.tabs.map((t,i)=>`<button type="button" role="tab" data-t="${i}" aria-selected="${i?'false':'true'}">${esc(t.f)}</button>`).join('')}</nav><div class="pjd-pane">${p.tabs.map(tab).join('')}</div></div>`}
+
+/* 01 advl closet, desktop (12/20): widget stack (each widget is the demo itself in widget mode, closet-demo.html?w=…), the demo phone, her sections.
+   A click on a widget shows it on the phone's Home Screen (the Lock Screen for the lock widget); a click on the screen goes back to the app.
+   copy('sand' | 'dark') switches the widgets' glass; the widgets and the demo app share "wearing it" through one channel. */
+const CLW={lock:[172,76,'lock screen'],s:[162,162,'small'],m:[342,162,'medium'],l:[342,358,'large']};
+function cloDesk(p){const sp=(p.blocks.find(b=>b.t==='spec')||{x:[]}).x,side=(p.blocks.find(b=>b.t==='closet')||{side:[]}).side;
+ const w=k=>{const [W,H,n]=CLW[k];return `<div class="cld-w ${k==='lock'?'lock':''}" style="width:${W*.6}px;height:${H*.6}px"><iframe src="closet-demo.html?w=${k}" width="${W}" height="${H}" title="advl closet widget, ${n}" loading="lazy"></iframe><i class="cm a"></i><i class="cm b"></i><i class="cm c"></i><i class="cm d"></i><span class="cld-sz">${n} · ${W} × ${H}</span></div>`};
+ return `<div class="cld"><div class="cld-in"><h1 class="cld-h"><span class="num">${p.num}</span>${esc(p.full||p.t)}</h1><p class="cld-meta">${esc(A.strip(p.meta))}</p>
+  <dl class="cld-spec">${sp.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+  <div class="cld-ws" aria-label="Home Screen widget, four sizes">${['lock','s','m','l'].map(w).join('')}</div>
+  <div class="cld-cp">→ copy( <button aria-pressed="true" data-look="sand">'sand'</button> | <button aria-pressed="false" data-look="dark">'dark'</button> )</div>
+  <figure class="iph" aria-label="advl closet running on an iPhone 17 Pro Max in Cosmic Orange"><span class="iph-band"></span><span class="iph-btn a"></span><span class="iph-btn b"></span><span class="iph-btn c"></span><span class="iph-btn d"></span><span class="iph-btn e"></span>
+   <span class="iph-glass"><span class="iph-scr"><span class="iph-di"></span><iframe src="closet-demo.html" title="advl closet, demo with sample pieces"></iframe><button class="cld-home" aria-label="Back to the app"></button></span></span></figure>
+  <dl class="cld-s">${side.map(([k,v])=>`<dt>// ${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div></div>`}
+function cloWire(v){const C=v.querySelector('.cld');if(!C)return;const inn=C.querySelector('.cld-in'),home=C.querySelector('.cld-home'),ch='BroadcastChannel' in window?new BroadcastChannel('advl-closet-demo'):null;let look='sand';
+ const fit=()=>{if(!C.isConnected){removeEventListener('resize',fit);removeEventListener('message',msg);ch&&ch.close();return}inn.style.setProperty('--k',Math.min(innerWidth/1440,innerHeight/900))};fit();addEventListener('resize',fit);
+ const now=()=>new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}).replace(/ ?[AP]M/,'');
+ const show=k=>{const [W,H]=CLW[k],lock=k==='lock',sc=lock?1:(k==='s'?170/162:364/342),left=lock?(440-W)/2:38,top=lock?262:78;
+  home.innerHTML=`<span class="hs-t"><span>${lock?'':now()}</span><span>●●● 5G ▮</span></span>${lock?`<span class="lk-c"><span>${new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</span><b>${now()}</b></span>`:''}<span class="hw" style="left:calc(${left}px*var(--s));top:calc(${top}px*var(--s));transform:scale(calc(var(--s)*${sc}))"><iframe src="closet-demo.html?w=${k}&look=${look}" width="${W}" height="${H}" style="width:${W}px;height:${H}px" title="advl closet widget on the ${lock?'Lock':'Home'} Screen"></iframe></span><span class="bar"></span>`;
+  home.classList.add('on')};
+ home.addEventListener('click',()=>home.classList.remove('on'));
+ const msg=e=>{if(e.origin!==location.origin||!e.data||e.data.advlCloset!=='open')return;if(home.contains(document.activeElement)&&home.classList.contains('on'))return;const k=e.data.w;if(CLW[k]){const f=home.querySelector('iframe');if(home.classList.contains('on')&&f&&f.src.includes('w='+k+'&'))return;show(k)}};addEventListener('message',msg);
+ C.querySelectorAll('.cld-cp button').forEach(b=>b.addEventListener('click',()=>{look=b.dataset.look;C.querySelectorAll('.cld-cp button').forEach(x=>x.setAttribute('aria-pressed',x===b));ch&&ch.postMessage({look})}))}
 function pjWire(v){if(v.querySelector('.pjd.gl'))return glWire(v);playWire(v);heroWire(v);const W=v.querySelector('.pjd');if(!W)return;const tabs=[...W.querySelectorAll('.pjd-tabs button')],panes=[...W.querySelectorAll('.pjd-tab')];
   const show=(tab,si)=>{const pv=[...tab.querySelectorAll('.pjd-pv')];if(!pv.length)return;let pick=pv.filter(x=>+x.dataset.s<=si).pop()||pv[0];pv.forEach(x=>x.classList.toggle('on',x===pick))};
   const track=tab=>{const ed=tab.querySelector('.pjd-ed');if(!ed||!tab.querySelector('.pjd-side'))return;let raf=0;ed.addEventListener('scroll',()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{const top=ed.getBoundingClientRect().top+ed.clientHeight*.35;let si=0;ed.querySelectorAll('.pjd-sec').forEach(s=>{if(s.getBoundingClientRect().top<top)si=+s.dataset.s});if(ed.scrollTop+ed.clientHeight>=ed.scrollHeight-4){const l=[...tab.querySelectorAll('.pjd-pv')].pop();if(l)si=Math.max(si,+l.dataset.s)}show(tab,si)})},{passive:true});
@@ -1286,7 +1344,7 @@ const cfg={
  project(v,p,D){const N=D.projects.length,i=D.projects.indexOf(p),pr=D.projects[(i+N-1)%N],nx=D.projects[(i+1)%N];
   v.innerHTML=`<p class="lvl">${LV.projects}</p><header class="steps"><span class="num">${p.num}</span><h1 class="big">${p.full||p.t}</h1>${p.sub?`<p class="sub">${esc(p.sub)}</p>`:''}</header><p class="meta">${esc(A.strip(p.meta))}</p>
    <div class="slab blocks">${(()=>{const bl=(p.mblocks&&matchMedia('(max-width:1023px)').matches)?p.mblocks:p.blocks;return bl.length?A.blocks(bl):'<p class="soft">Images and a write-up for this project are on their way.</p>'})()}</div>
-   <nav class="pager" aria-label="More projects"><a href="#p${pr.num}"><small>Up a step · ${pr.num}</small><span>${pr.t}</span></a><a href="#p${nx.num}"><small>Down a step · ${nx.num}</small><span>${nx.t}</span></a></nav>${p.tabs?pjDesk(p):''}`;p.tabs&&pjWire(v)},
+   <nav class="pager" aria-label="More projects"><a href="#p${pr.num}"><small>Up a step · ${pr.num}</small><span>${pr.t}</span></a><a href="#p${nx.num}"><small>Down a step · ${nx.num}</small><span>${nx.t}</span></a></nav>${p.tabs?pjDesk(p):''}${p.desk==='closet'?cloDesk(p):''}`;p.tabs&&pjWire(v);p.desk==='closet'&&cloWire(v)},
  background(v,D){const item=h=>{const d=document.createElement('div');d.innerHTML=h;const w=d.querySelector('.when')?.textContent||'',t=d.querySelector('h3')?.innerHTML||'',r=d.querySelector('.role')?.innerHTML||'',p=d.querySelector('article>p:last-child')?.innerHTML||'';
    return `<li><span class="when">${w}</span><div><h3>${t}</h3><p class="role">${r}</p><p>${p}</p></div></li>`};
   v.innerHTML=`<p class="lvl">${LV.background}</p><h1 class="big">Background</h1><div class="slab">${A.blocks([{t:'timeline',...D.timeline}])}
