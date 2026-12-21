@@ -64,6 +64,7 @@ async function load() { S.d = await api('all'); $('#tabs').hidden = false; $('#m
 function route() {
   const h = location.hash.slice(1);
   if (h === 'wash' || h === 'wish') { S.tab = 'closet'; S.sec = h; history.replaceState(null, '', location.pathname); }
+  if (h.startsWith('sharex')) { history.replaceState(null, '', location.pathname); S.tab = 'closet'; S.sec = 'wish'; draw(); return shared('b64.' + h.slice(6)); }
   if (h.startsWith('share=')) { history.replaceState(null, '', location.pathname); S.tab = 'closet'; S.sec = 'wish'; draw(); return shared(h.slice(6)); }
   draw();
 }

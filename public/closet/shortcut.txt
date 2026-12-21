@@ -24,4 +24,4 @@ imgs.forEach(function (u) { try { u = new URL(u, location.href).href.replace(/^h
 d.image = d.image ? (function () { try { return new URL(d.image, location.href).href.replace(/^http:/, 'https:'); } catch (e) { return d.images[0] || ''; } })() : (d.images[0] || '');
 // base64url, so the Shortcuts app finds no other web address inside the link (12/20)
 var b = btoa(unescape(encodeURIComponent(JSON.stringify(d)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-completion('https://advl.studio/closet/#share=b64.' + b);
+completion('https://advl.studio/closet/#sharex' + b);   // no dot or other mark after #: the Shortcuts app cut the link at a dot
