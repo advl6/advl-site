@@ -511,18 +511,21 @@ async function describe() {
   let sp = { spec: text }; try { sp = await post('spell', { text }); } catch (e) {}
   const g = descPick(sp); if (g.cat && !draft._catPicked && $('#cat')) { $('#cat').value = g.cat; draft.cat = g.cat; }
   $('#dopts').innerHTML = styles.map(st => `<button class="op" type="button" data-st="${st}" disabled><span class="bx"><span class="spin"></span></span>${st}</button>`).join('');
-  draft._gen = draft._gen || []; const why = [];
+  draft._gen = draft._gen || []; const why = []; let quota = 0;
   await Promise.all(styles.map(async st => {
     const b = $(`#dopts [data-st="${st}"]`);
     try { const r = await post('describe', { ...g, style: st, dstyle: dstyle() }); await ensureCut(r.key, r); draft._gen.push(r.key);
       b.dataset.key = r.key; b.disabled = false; b.querySelector('.bx').innerHTML = `<img class="ph" src="/api/closet/photo/${esc(r.key.slice(2))}?v=${Date.now()}" alt="${st} of ${esc(text)}">`;
       b.insertAdjacentHTML('beforeend', r.checked === true ? `<span class="ck2">${r.tries > 1 ? 'redrawn, ' : ''}checked ✓</span>` : r.checked === false ? '<span class="ck2 no">best of 3</span>' : '');
       b.onclick = () => pick(b, r.key, b.querySelector('.bx').innerHTML);
-    } catch (e) { why.push(e.status ? e.status + ' ' + (e.message || '') + (e.d && e.d.detail ? ': ' + e.d.detail : '') : String(e.message || e)); b.querySelector('.bx').innerHTML = '<span class="sub">didn’t work</span>'; }
+    } catch (e) { if (e.d && e.d.error === 'quota') quota = e.d.reset || 1; why.push(e.status ? e.status + ' ' + (e.message || '') + (e.d && e.d.detail ? ': ' + e.d.detail : '') : String(e.message || e)); b.querySelector('.bx').innerHTML = '<span class="sub">didn’t work</span>'; }
   }));
   await web;
   $('#dgo').disabled = false; $('#dgo').textContent = 'make new ones';
-  $('#dmsg').textContent = $('#dopts [data-key]') ? 'Tap the one you want. It’s saved as a cut-out PNG.' : 'Couldn’t draw it right now. Try again in a minute.' + (why.length ? ' (' + why[0] + ')' : '');
+  const back = quota > 1 ? new Date(quota).toLocaleTimeString([], { hour: 'numeric', minute: new Date(quota).getMinutes() ? '2-digit' : undefined }) : '';
+  $('#dmsg').textContent = $('#dopts [data-key]') ? 'Tap the one you want. It’s saved as a cut-out PNG.'
+    : quota ? 'Today’s drawings are used up. They come back' + (back ? ' at ' + back : ' tomorrow') + '.'
+    : 'Couldn’t draw it right now. Try again in a minute.' + (why.length ? ' (' + why[0] + ')' : '');
 }
 function chooser(title, list, multi, done, current = []) {
   const sel = new Set(current);

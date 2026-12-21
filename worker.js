@@ -376,6 +376,7 @@ async function closet(request, env, url) {
       checked = await looksRight(env, jpg, g);
       if (checked !== false) break;   // true, or null when the checker couldn't answer
     }
+    if (!jpg && /4006|daily free allocation|neurons/i.test(last)) return J({ error: 'quota', reset: Math.ceil((Date.now() + 1) / 864e5) * 864e5 }, 429);   // Workers AI's free daily allowance is used up; it comes back at 00:00 UTC
     if (!jpg) return J({ error: 'ai', detail: last || 'no image came back' }, 502);
     try { return J({ ...(await keepCut(env, 'p/g' + rid(8), jpg, mime)), tries, checked }); }
     catch (e) { return J({ error: 'store', detail: String(e.message || e).slice(0, 200) }, 500); }
