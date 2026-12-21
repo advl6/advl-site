@@ -22,4 +22,6 @@ document.querySelectorAll('script[type="application/ld+json"]').forEach(function
 var seen = {}; d.images = [];
 imgs.forEach(function (u) { try { u = new URL(u, location.href).href.replace(/^http:/, 'https:'); } catch (e) { return; } var k = u.split('?')[0]; if (!/^https:/.test(u) || seen[k] || d.images.length >= 12) return; seen[k] = 1; d.images.push(u); });
 d.image = d.image ? (function () { try { return new URL(d.image, location.href).href.replace(/^http:/, 'https:'); } catch (e) { return d.images[0] || ''; } })() : (d.images[0] || '');
-completion('https://advl.studio/closet/#share=' + encodeURIComponent(JSON.stringify(d)));
+// base64url, so the Shortcuts app finds no other web address inside the link (12/20)
+var b = btoa(unescape(encodeURIComponent(JSON.stringify(d)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+completion('https://advl.studio/closet/#share=b64.' + b);

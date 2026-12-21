@@ -85,6 +85,7 @@ function pickPic(p, imgs, isNew) {
 /* Share from Safari: the Shortcut opens #share=<what it read on the product page>. New links become wishlist pieces (the edit sheet opens so
    the category can be checked); links already here get today's price and stock. */
 async function shared(raw) {
+  if (raw.startsWith('b64.')) { try { let b = raw.slice(4).replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '='; raw = encodeURIComponent(decodeURIComponent(escape(atob(b)))); } catch (e) { toast('That share didn’t come through. Try again.'); return; } }
   let d; try { d = JSON.parse(decodeURIComponent(raw)); } catch (e) { try { d = JSON.parse(raw); } catch (x) { toast('That share didn’t come through. Try again.'); return; } }
   if (typeof d === 'string') try { d = JSON.parse(d); } catch (e) {}
   toast('Reading the listing…');
