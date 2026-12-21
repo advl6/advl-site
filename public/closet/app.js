@@ -78,7 +78,7 @@ async function shared(raw) {
     const p = S.d.pieces.find(x => x.id === r.id);
     if (r.isNew) { toast('Added to your wishlist' + (r.price ? ' · ' + money(r.price) : '')); if (p) { if (p.photo) await ensureCut(p.photo, { cut: r.cut }); pieceSheet(p); } }
     else toast((p ? p.name : 'Piece') + (r.price ? ' · ' + money(r.price) : '') + ' · updated');
-  } catch (e) { toast('Couldn’t add it: ' + (e.message || 'try again')); }
+  } catch (e) { toast('Couldn’t add it: ' + ((e.d && e.d.detail) || e.message || 'try again')); }
 }
 function draw() {
   const t = S.tab === 'closet' ? (S.sec === 'closet' ? 'closet' : SECS.find(s => s[0] === S.sec)[1]) : S.tab === 'plan' ? 'plan · two weeks' : S.tab;

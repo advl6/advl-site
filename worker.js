@@ -338,14 +338,14 @@ async function share(env, b) {
   const avail = /outofstock|soldout|discontinued/i.test(b.avail || '') ? 'out' : /instock|limitedavailability|preorder|backorder/i.test(b.avail || '') ? 'in' : null;
   const x = { price: num(b.price), was: num(b.was), cur: /^[A-Z]{3}$/.test(b.cur || '') ? b.cur : 'USD', stock: avail, size_stock: null };
   let p = await DB.prepare('SELECT * FROM pieces WHERE url=? OR url LIKE ? ORDER BY created DESC LIMIT 1').bind(u.toString(), base + '%').first();
-  if (p) { const w = x.price != null || x.stock ? await checkOne(env, p, true, x) : null; return { id: p.id, name: p.name, isNew: false, price: x.price, watch: w }; }
+  if (p) { const w = x.price != null || x.stock ? await checkOne(env, p, true, x).catch(e => ({ err: String(e.message || e) })) : null; return { id: p.id, name: p.name, isNew: false, price: x.price, watch: w }; }
   const id = rid(9), name = c.name || 'Untitled piece', sec = b.sec === 'closet' ? 'closet' : 'wish';
   await DB.prepare('INSERT INTO pieces (id,name,cat,sec,kind,shop,price,url,created) VALUES (?,?,?,?,?,?,?,?,?)')
     .bind(id, name, catOf(name + ' ' + (b.kind || '')), sec, 'sell', c.shop || null, x.price != null ? money(x.price, x.cur) : null, u.toString(), Date.now()).run();
   let pic = null;
-  if (/^https:/.test(b.image || '')) { pic = await cutTo(env, id, b.image, false).catch(() => null); if (pic && pic.key) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, id).run(); }
+  if (/^https:/.test(b.image || '')) { pic = await cutTo(env, id, b.image, false).catch(() => null); if (pic && pic.key && !pic.error) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, id).run(); }
   p = await DB.prepare('SELECT * FROM pieces WHERE id=?').bind(id).first();
-  if (sec === 'wish' && (x.price != null || x.stock)) await checkOne(env, p, false, x);
+  if (sec === 'wish' && (x.price != null || x.stock)) await checkOne(env, p, false, x).catch(() => {});
   return { id, name, isNew: true, price: x.price, cut: pic ? pic.cut : null };
 }
 /* once: tidy the names and shops of pieces added before the clean-up */
