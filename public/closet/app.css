@@ -147,3 +147,16 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 
 .nt{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.nt>span,.nt .chk{flex:1;font-size:15px}
 .nt input[type=time],.nt select{font:inherit;font-size:15px;padding:7px 10px;border-radius:12px;border:1px solid var(--line);background:var(--tile);color:var(--ink)}
+
+/* describe it: colour, shape, style presets, check status (12/21) */
+.dk{display:flex;justify-content:space-between;align-items:baseline;font-size:15px;color:var(--mut);margin:2px 0 8px}.dk b{color:var(--ink);font-weight:600}
+.sws{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;margin:0 -22px 12px;padding:4px 22px;align-items:center}.sws::-webkit-scrollbar{display:none}
+.swc{flex:none;width:36px;height:36px;border-radius:50%;border:1px solid #262D1422;position:relative}
+.swc.on::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid var(--acc)}
+.swc.auto.on::after{border-style:dashed}
+.pills.dsh,.pills.dsr{padding:0 0 12px;margin:0 -22px;padding-left:22px;padding-right:22px}
+.pill.hint{border-style:dashed;border-color:var(--acc)}
+.dst{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 0 14px}
+.dsl{font-size:15px;color:var(--mut);margin:6px 0 8px}
+#dstp{margin:-4px 0 16px}
+.ck2{display:block;font:400 11px 'JetBrains Mono',monospace;color:var(--acc);margin-top:2px}.ck2.no{color:var(--mut)}

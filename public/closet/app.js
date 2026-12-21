@@ -310,6 +310,9 @@ function pieceSheet(p, sec) {
     <label class="fld"><span>${s === 'wish' ? 'shop link' : 'link to the listing, or to the picture itself'}</span><input id="url" type="url" inputmode="url" placeholder="https://" value="${esc(draft.url || '')}"></label><button class="sm" id="readlink" type="button">use this link</button><p class="err" id="lerr"></p>
     <div class="acts" style="margin:0 0 12px"><label class="sm p" style="display:inline-flex;align-items:center">${draft.photo || draft._blob ? 'change photo' : '+ photo'}<input id="file" type="file" accept="image/*" hidden></label><button class="sm" id="paste" type="button">paste a cut-out</button>${s !== 'wish' ? '<button class="sm" id="desc" type="button">describe it</button>' : ''}</div>
     <div id="descp" hidden><label class="fld"><span>what is it?</span><textarea id="dtext" placeholder="black wool midi skirt, A-line, side slit, small gold button at the waist"></textarea></label>
+      <div class="dk"><span>colour</span><span class="sub" id="dcolw"></span></div><div class="sws" id="dcol"></div>
+      <div class="dk" id="dshph"><span>shape</span><span class="sub" id="dshpw"></span></div><div class="pills dsh" id="dshp"></div>
+      <p class="dst sub"><span id="dstl"></span><button class="lnk" id="dstb" type="button">change</button></p><div id="dstp" hidden></div>
       <button class="sm p" id="dgo" type="button">make pictures</button>
       <div id="dweb" hidden><p class="k" style="margin:14px 0 0">// from the web</p><div class="opts web" id="drefs"></div></div>
       <p class="k" id="ddrawn" hidden style="margin:14px 0 0">// drawn</p><div class="opts" id="dopts"></div><p class="sub" id="dmsg" style="margin:-4px 0 12px"></p></div>
@@ -332,6 +335,7 @@ function pieceSheet(p, sec) {
   $('#paste').onclick = pasteImage;
   if ($('#desc')) $('#desc').onclick = () => { $('#descp').hidden = !$('#descp').hidden; $('#liftnote').hidden = !$('#descp').hidden; if (!$('#descp').hidden) $('#dtext').focus(); };
   if ($('#dgo')) $('#dgo').onclick = describe;
+  if ($('#dtext')) descWire();
   if ($('#readlink')) $('#readlink').onclick = async () => {
     const u = $('#url').value.trim(); $('#lerr').textContent = 'Reading…';
     try { const r = await post('link', { url: u }); if (r.error) throw new Error(r.error);
@@ -409,11 +413,64 @@ async function savePiece() {
     await load(); close(); draw(); toast('Saved');
   } catch (x) { $('#perr').textContent = 'Couldn’t save. Try again.'; $('#savep').disabled = false; }
 }
+/* describe it: colour, shape and style (12/21, Ariana). Colour and shape are read from her words (typos too) unless she taps one; her style presets apply to every drawing */
+const DCOL = [['black', '#1E1E1C'], ['white', '#FBF8F1'], ['cream', '#EADFC8'], ['brown', '#6B4A33'], ['camel', '#B98A5A'], ['olive', '#5F7300'], ['navy', '#27314F'], ['grey', '#8A8D8F'], ['denim blue', '#5B7FA8'], ['red', '#A3262A'], ['pink', '#E7A3B8'], ['magenta', '#B8128F']];
+const DCOLX = { beige: 'cream', ivory: 'cream', ecru: 'cream', tan: 'camel', chocolate: 'brown', khaki: 'olive', green: 'olive', gray: 'grey', charcoal: 'grey', blue: 'denim blue', indigo: 'navy', burgundy: 'red', maroon: 'red', fuchsia: 'magenta' };
+const SHAPES = { bottoms: ['straight leg', 'wide leg', 'barrel leg', 'tapered', 'flared', 'skinny', 'A-line skirt', 'pencil skirt', 'slip skirt', 'pleated skirt'], tops: ['fitted', 'relaxed', 'boxy', 'cropped', 'oversized'], outer: ['tailored', 'boxy', 'oversized', 'cropped', 'longline', 'wrap'], dresses: ['slip', 'A-line', 'bodycon', 'shift', 'wrap', 'maxi'], shoes: ['loafer', 'boot', 'sneaker', 'heel', 'ballet flat', 'sandal'], bags: ['tote', 'shoulder bag', 'crossbody', 'clutch', 'bucket bag'], accessories: [] };
+const CATW = [['bottoms', /\b(trousers?|pants|jeans|skirts?|shorts|leggings|chinos|slacks)\b/], ['dresses', /\b(dress|gown|jumpsuit)\b/], ['outer', /\b(coat|jacket|blazer|trench|parka|puffer|vest|gilet)\b/], ['shoes', /\b(shoes?|boots?|loafers?|sneakers?|heels?|sandals?|flats|mules?|clogs?|trainers)\b/], ['bags', /\b(bag|tote|clutch|purse|backpack)\b/], ['accessories', /\b(scarf|belt|hat|cap|glasses|sunglasses|earrings?|necklace|ring|bracelet|watch|gloves|socks)\b/], ['tops', /\b(tee|t-shirt|shirt|top|knit|sweater|jumper|blouse|tank|polo|hoodie|cardigan|turtleneck|camisole)\b/]];
+const near = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0, j = 0, d = 0; while (i < a.length && j < b.length) { if (a[i] === b[j]) { i++; j++; continue; } if (++d > 1) return false; if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; } } return d + (a.length - i) + (b.length - j) <= 1; };
+const DSTD = { view: 'front', shown: 'flat', lines: 'fine', wire: '#E62CC0', light: 'studio', check: true };
+const dstyle = () => ({ ...DSTD, ...((S.d && S.d.prefs && S.d.prefs.dstyle) || {}) });
+let dsel = { col: null, shp: null };
+function guessWords(t) {
+  t = t.toLowerCase(); const words = t.match(/[a-z]+/g) || [];
+  const cat = (CATW.find(([, re]) => re.test(t)) || [])[0] || '';
+  let col = ''; for (const w of words) { if (w.length < 3) continue; const hit = DCOL.find(([n]) => n === w || (w.length >= 4 && n.length >= 4 && near(w, n))) || (DCOLX[w] && DCOL.find(([n]) => n === DCOLX[w])); if (hit) { col = hit[0]; break; } }
+  const shp = (SHAPES[cat] || []).find(x => t.includes(x.toLowerCase()) || t.includes(x.split(' ')[0].toLowerCase() + ' ')) || '';
+  return { cat, col, shp };
+}
+function dstyleLine() { const d = dstyle(); return `// style · ${d.view} · ${d.shown === 'form' ? 'on a form' : 'flat'} · ${d.lines === 'shaded' ? 'shaded' : d.lines} lines · ${({ '#E62CC0': 'magenta', '#CFF002': 'chartreuse', '#5F7300': 'olive', '#262D14': 'ink' })[d.wire]}${d.check ? '' : ' · no check'}`; }
+function dstyleHtml() { const d = dstyle(), row = (k, opts) => `<div class="pills dsr">${opts.map(([v, n]) => `<button type="button" class="pill${d[k] === v ? ' on' : ''}" data-ds="${k}" data-v="${v}">${n}</button>`).join('')}</div>`;
+  return `<p class="dsl">view</p>${row('view', [['front', 'front'], ['back', 'back'], ['flat lay', 'flat lay']])}
+    <p class="dsl">shown</p>${row('shown', [['flat', 'flat, on its own'], ['form', 'on a form']])}
+    <p class="dsl">sketch lines</p>${row('lines', [['fine', 'fine'], ['bold', 'bold'], ['shaded', 'with shading']])}
+    <p class="dsl">wireframe colour</p><div class="sws">${['#E62CC0', '#CFF002', '#5F7300', '#262D14'].map(c => `<button type="button" class="swc${d.wire === c ? ' on' : ''}" style="background:${c}" data-ds="wire" data-v="${c}" aria-label="wireframe colour ${c}"></button>`).join('')}</div>
+    <p class="dsl">render light</p>${row('light', [['studio', 'soft studio'], ['daylight', 'warm daylight']])}
+    <p class="dsl">check before showing</p>${row('check', [['true', 'on'], ['false', 'off']]).replace(/data-v="(true|false)"/g, 'data-v="$1"').replace(`pill" data-ds="check" data-v="${d.check}"`, `pill on" data-ds="check" data-v="${d.check}"`)}
+    <p class="sub" style="margin:2px 0 0">One garment, the right type and colour; redraws up to twice.</p><p class="sub" id="dsmsg" style="margin:4px 0 0"></p>`; }
+function dstyleWire(root, after) {
+  root.querySelectorAll('[data-ds]').forEach(b => b.onclick = async () => {
+    const k = b.dataset.ds, v = k === 'check' ? b.dataset.v === 'true' : b.dataset.v, next = { ...dstyle(), [k]: v };
+    root.querySelectorAll(`[data-ds="${k}"]`).forEach(x => x.classList.toggle('on', x === b));
+    S.d.prefs = { ...(S.d.prefs || {}), dstyle: next }; after && after();
+    try { const r = await post('prefs', { dstyle: next }); S.d.prefs = r.prefs; root.querySelector('#dsmsg') && (root.querySelector('#dsmsg').textContent = 'Saved.'); } catch (e) { root.querySelector('#dsmsg') && (root.querySelector('#dsmsg').textContent = 'Couldn’t save. Try again.'); }
+  });
+}
+function descWire() {
+  dsel = { col: null, shp: null };
+  const paint = () => { const g = guessWords($('#dtext').value), cat = draft._catPicked ? $('#cat').value : (g.cat || $('#cat').value);
+    $('#dcolw').innerHTML = dsel.col ? '' : g.col ? `from your words: <b>${esc(g.col)}</b>` : 'from your words';
+    $('#dcol').innerHTML = `<button type="button" class="pill${dsel.col ? '' : ' on'}" data-col="">auto</button>` + DCOL.map(([n, h]) => `<button type="button" class="swc${dsel.col === n || (!dsel.col && g.col === n) ? ' on' : ''}${!dsel.col && g.col === n ? ' auto' : ''}" style="background:${h}" data-col="${n}" aria-label="${n}"></button>`).join('');
+    const sh = SHAPES[cat] || []; $('#dshph').hidden = $('#dshp').hidden = !sh.length;
+    $('#dshpw').innerHTML = dsel.shp ? '' : g.shp ? `from your words: <b>${esc(g.shp)}</b>` : 'from your words';
+    $('#dshp').innerHTML = `<button type="button" class="pill${dsel.shp ? '' : ' on'}" data-shp="">auto</button>` + sh.map(x => `<button type="button" class="pill${dsel.shp === x ? ' on' : !dsel.shp && g.shp === x ? ' hint' : ''}" data-shp="${esc(x)}">${esc(x)}</button>`).join('');
+    $('#dcol').querySelectorAll('[data-col]').forEach(b => b.onclick = () => { dsel.col = b.dataset.col || null; paint(); });
+    $('#dshp').querySelectorAll('[data-shp]').forEach(b => b.onclick = () => { dsel.shp = b.dataset.shp || null; paint(); });
+    $('#dstl').textContent = dstyleLine(); };
+  let tm; $('#dtext').addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(paint, 250); });
+  $('#cat').addEventListener('change', () => { draft._catPicked = true; dsel.shp = null; paint(); });
+  $('#dstb').onclick = () => { const P = $('#dstp'); P.hidden = !P.hidden; if (!P.hidden) { P.innerHTML = dstyleHtml(); dstyleWire(P, () => $('#dstl').textContent = dstyleLine()); } $('#dstb').textContent = P.hidden ? 'change' : 'done'; };
+  paint();
+}
+/* what goes to the drawing: her picks win, then what spell read from her words (typos fixed), then the quick guess here */
+function descPick(sp) { const g = guessWords($('#dtext').value);
+  const cat = draft._catPicked ? $('#cat').value : (sp.cat || g.cat || $('#cat').value);
+  return { text: $('#dtext').value.trim(), spec: sp.spec || $('#dtext').value.trim(), type: sp.type || '', cat, colour: dsel.col || sp.colour || g.col || '', shape: dsel.shp || sp.shape || g.shp || '' }; }
 /* describe the item: three pictures from her words (sketch, wireframe, render), each cut out; she picks one */
 async function describe() {
   const text = $('#dtext').value.trim(); if (!text) { $('#dmsg').textContent = 'Write what the piece is first.'; return; }
   const styles = ['sketch', 'wireframe', 'render'];
-  $('#dgo').disabled = true; $('#dmsg').textContent = 'Looking and drawing… about 15 seconds.'; $('#ddrawn').hidden = false;
+  $('#dgo').disabled = true; $('#dmsg').textContent = dstyle().check ? 'Drawing and checking… about 20 seconds.' : 'Looking and drawing… about 15 seconds.'; $('#ddrawn').hidden = false;
   const pick = (b, key, html) => { document.querySelectorAll('#dopts .op, #drefs .op').forEach(x => x.classList.toggle('on', x === b)); draft.photo = key; delete draft._blob; draft._img = null;
     $('#prev').innerHTML = html; if (!$('#name').value) $('#name').value = text.split(',')[0].slice(0, 60); };
   // photos from the web, if the search key is set: tap one to cut it out and use it
@@ -430,13 +487,15 @@ async function describe() {
       } catch (e) { b.querySelector('.bx').innerHTML = '<span class="sub">couldn’t use it</span>'; }
     });
   }).catch(() => {});
-  let spec = text; try { spec = (await post('spell', { text })).spec || text; } catch (e) {}
+  let sp = { spec: text }; try { sp = await post('spell', { text }); } catch (e) {}
+  const g = descPick(sp); if (g.cat && !draft._catPicked && $('#cat')) { $('#cat').value = g.cat; draft.cat = g.cat; }
   $('#dopts').innerHTML = styles.map(st => `<button class="op" type="button" data-st="${st}" disabled><span class="bx"><span class="spin"></span></span>${st}</button>`).join('');
   draft._gen = draft._gen || []; const why = [];
   await Promise.all(styles.map(async st => {
     const b = $(`#dopts [data-st="${st}"]`);
-    try { const r = await post('describe', { text, spec, style: st }); await ensureCut(r.key, r); draft._gen.push(r.key);
+    try { const r = await post('describe', { ...g, style: st, dstyle: dstyle() }); await ensureCut(r.key, r); draft._gen.push(r.key);
       b.dataset.key = r.key; b.disabled = false; b.querySelector('.bx').innerHTML = `<img class="ph" src="/api/closet/photo/${esc(r.key.slice(2))}?v=${Date.now()}" alt="${st} of ${esc(text)}">`;
+      b.insertAdjacentHTML('beforeend', r.checked === true ? `<span class="ck2">${r.tries > 1 ? 'redrawn, ' : ''}checked ✓</span>` : r.checked === false ? '<span class="ck2 no">best of 3</span>' : '');
       b.onclick = () => pick(b, r.key, b.querySelector('.bx').innerHTML);
     } catch (e) { why.push(e.status ? e.status + ' ' + (e.message || '') + (e.d && e.d.detail ? ': ' + e.d.detail : '') : String(e.message || e)); b.querySelector('.bx').innerHTML = '<span class="sub">didn’t work</span>'; }
   }));
@@ -466,6 +525,8 @@ function settings() {
     <p class="k" style="margin:18px 0 6px">// home screen widget</p>
     <label class="chk" style="margin:0"><input type="checkbox" id="feedon" ${pr.feed ? 'checked' : ''}> share with the widget</label>
     <p class="sub" style="margin:4px 0 0" id="fdmsg">Lets the Home Screen widget show today’s outfit and your wishlist prices, and tick “wearing it”. The widget can’t sign in, so while this is on anyone who has the widget’s web address can see those too. Your closet, photos and outfits stay private.</p>
+    <p class="k" style="margin:18px 0 6px">// describe it</p>
+    <p class="sub" style="margin-bottom:6px">Every drawing follows these, so the closet matches.</p><div id="dsset">${dstyleHtml()}</div>
     <p class="k" style="margin:18px 0 6px">// your photo for try on</p>
     <p class="sub" style="margin-bottom:8px">A full-length photo of you, standing straight, arms a little out.</p>
     <label class="big" style="display:block;text-align:center">${S.d.me ? 'change photo' : '+ add your photo'}<input id="mefile" type="file" accept="image/*" hidden></label>
@@ -473,6 +534,7 @@ function settings() {
     <p class="sub" style="margin-bottom:8px">Add pieces from an import file, like the one Claude made from your Shop orders.</p>
     <label class="big" style="display:block;text-align:center">choose import file<input id="impfile" type="file" accept=".json,application/json,text/plain" hidden></label>
     <button class="big" id="signout" style="margin-top:22px">Sign out</button>`);
+  dstyleWire($('#dsset'));
   $('#impfile').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { importSheet(JSON.parse(await f.text())); } catch (x) { toast('That file isn’t an import file'); } };
   if ($('#pushon')) $('#pushon').onclick = pushOn;
   const savePrefs = async () => {

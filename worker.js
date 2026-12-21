@@ -225,15 +225,19 @@ async function closet(request, env, url) {
     const o = await env.PHOTOS.get(key); if (!o) return J({ error: 'missing' }, 404);
     return J(await keepCut(env, key, await o.arrayBuffer(), o.httpMetadata?.contentType || 'image/jpeg'));
   }
-  if (path === 'spell' && M === 'POST') {   // spell out the cut before drawing (barrel leg, A-line…), so the drawings get the shape right
+  if (path === 'spell' && M === 'POST') {   // read her words first: fix typos, name the garment, its category, colour and shape, and spell out the cut for the drawings
     const text = String((await body()).text || '').trim().slice(0, 400); if (!text) return J({ error: 'text' }, 400);
     if (!env.AI) return J({ spec: text });
     try {
-      const r = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', { max_tokens: 160, messages: [
-        { role: 'system', content: 'You are a fashion technical designer. Rewrite the garment the user describes as a precise visual spec for an image model: the exact silhouette from top to hem (for trousers: rise, thigh, knee, ankle width and leg shape, e.g. a barrel leg curves out wide through thigh and knee and tapers in at the ankle like a horseshoe; for tops/dresses: neckline, sleeves, body, length), fit, fabric, colour or wash, and construction details. Keep every detail the user gave and never contradict it. No brand names or logos. One paragraph, under 70 words, no preamble.' },
+      const r = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', { max_tokens: 260, messages: [
+        { role: 'system', content: 'You read one garment description written quickly on a phone (it may have typos, e.g. "brow" means "brown"). Reply with JSON only, no other text: {"fixed": the description with spelling fixed, "type": the garment in 1 to 3 words (e.g. "trousers", "midi skirt", "cardigan"), "category": one of tops, bottoms, outer, dresses, shoes, bags, accessories, "colour": the main colour in 1 to 2 words or "" if none is given, "shape": the silhouette in 1 to 3 words (e.g. "wide leg", "barrel leg", "A-line", "boxy") or "" if none is given, "spec": a precise visual spec of this one garment for an image model, under 60 words: silhouette from top to hem (for trousers rise, thigh, knee, ankle and leg shape; for tops and dresses neckline, sleeves, body, length), fit, fabric, colour, construction details; keep every detail given, never contradict it, no brand names}.' },
         { role: 'user', content: text }] });
-      const spec = String((r && (r.response || r.result && r.result.response)) || '').trim().replace(/^["']|["']$/g, '');
-      return J({ spec: spec ? text + '. ' + spec : text });
+      const raw = String((r && (r.response || r.result && r.result.response)) || '');
+      let o = {}; try { o = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)); } catch (e) {}
+      const s1 = v => String(v || '').replace(/[^\w\s\-'&/.]/g, '').trim().slice(0, 60);
+      const cat = ['tops', 'bottoms', 'outer', 'dresses', 'shoes', 'bags', 'accessories'].includes(o.category) ? o.category : '';
+      const fixed = s1(o.fixed) ? String(o.fixed).trim().slice(0, 400) : text;
+      return J({ spec: (fixed + '. ' + String(o.spec || '').trim()).slice(0, 700), fixed, type: s1(o.type), cat, colour: s1(o.colour), shape: s1(o.shape) });
     } catch (e) { return J({ spec: text, detail: String(e.message || e).slice(0, 160) }); }
   }
   if (path === 'refs' && M === 'POST') {    // reference photos from the web (Brave image search; key set as the Cloudflare secret BRAVE_KEY)
@@ -244,21 +248,31 @@ async function closet(request, env, url) {
     const d = await r.json();
     return J({ items: (d.results || []).map(x => ({ thumb: x.thumbnail && x.thumbnail.src, src: x.properties && x.properties.url || x.thumbnail && x.thumbnail.src, page: x.url, title: x.title, site: x.source })).filter(x => x.thumb && /^https:/.test(x.src || '')).slice(0, 9) });
   }
-  if (path === 'describe' && M === 'POST') {  // words → a sketch, wireframe or render → a cut-out PNG
-    const b = await body(), text = String(b.spec || b.text || '').trim().slice(0, 900), style = STYLES[b.style] ? b.style : 'sketch';
-    if (!text) return J({ error: 'text' }, 400);
+  if (path === 'describe' && M === 'POST') {  // words → a sketch, wireframe or render of that one garment → checked → a cut-out PNG
+    const b = await body(), style = STYLES[b.style] ? b.style : 'sketch';
+    const g = { type: clip(b.type, 40), colour: clip(b.colour, 30), shape: clip(b.shape, 40), cat: clip(b.cat, 20), spec: String(b.spec || b.text || '').trim().slice(0, 700) };
+    if (!g.spec && !g.type) return J({ error: 'text' }, 400);
     if (!env.AI) return J({ error: 'ai', detail: 'the AI binding is missing' }, 503);
-    let out; try { out = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: STYLES[style](text), steps: 6 }); }
-    catch (e) { return J({ error: 'ai', detail: String(e.message || e).slice(0, 200) }, 502); }
-    if (!out || !out.image) return J({ error: 'ai', detail: 'no image came back' }, 502);
-    // decode natively (a data: URL) rather than byte by byte, to stay inside the Worker's CPU time
-    const jpg = await (await fetch('data:image/jpeg;base64,' + out.image)).arrayBuffer();
-    try { return J(await keepCut(env, 'p/g' + rid(8), jpg, 'image/jpeg')); }
+    const st = dstyleOf(b.dstyle || (await prefs(env)).dstyle), check = b.check == null ? st.check : !!b.check;
+    let jpg = null, tries = 0, checked = null, last = '';
+    while (tries < (check ? 3 : 1)) {
+      tries++;
+      let out; try { out = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: STYLES[style](g, st), steps: 8 }); }
+      catch (e) { last = String(e.message || e).slice(0, 200); continue; }
+      if (!out || !out.image) { last = 'no image came back'; continue; }
+      // decode natively (a data: URL) rather than byte by byte, to stay inside the Worker's CPU time
+      jpg = await (await fetch('data:image/jpeg;base64,' + out.image)).arrayBuffer();
+      if (!check) break;
+      checked = await looksRight(env, jpg, g);
+      if (checked !== false) break;   // true, or null when the checker couldn't answer
+    }
+    if (!jpg) return J({ error: 'ai', detail: last || 'no image came back' }, 502);
+    try { return J({ ...(await keepCut(env, 'p/g' + rid(8), jpg, 'image/jpeg')), tries, checked }); }
     catch (e) { return J({ error: 'store', detail: String(e.message || e).slice(0, 200) }, 500); }
   }
   if (path === 'prefs' && M === 'POST') {
     const b = await body(), cur = await prefs(env), t = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? v : null;
-    const next = { morning: t(b.morning) || cur.morning, morningOn: b.morningOn == null ? cur.morningOn : !!b.morningOn, wishAt: b.wishAt === 'now' ? 'now' : t(b.wishAt) || cur.wishAt, feed: b.feed == null ? cur.feed : !!b.feed };
+    const next = { morning: t(b.morning) || cur.morning, morningOn: b.morningOn == null ? cur.morningOn : !!b.morningOn, wishAt: b.wishAt === 'now' ? 'now' : t(b.wishAt) || cur.wishAt, feed: b.feed == null ? cur.feed : !!b.feed, dstyle: b.dstyle ? dstyleOf(b.dstyle) : dstyleOf(cur.dstyle) };
     await kvSet(env, 'prefs', JSON.stringify(next)); return J({ prefs: next });
   }
   if (path === 'push/key') return J({ key: (await vapid(env)).pub });
@@ -382,13 +396,36 @@ async function keepCut(env, key, buf, type) {
   await env.PHOTOS.put(key, buf, { httpMetadata: { contentType: type } });
   return { key, cut: false };
 }
-/* the three picture styles for "describe the item"; every one on plain white so the background comes away cleanly */
-const PLAIN = ', a single garment only, front view, centred, whole item in frame, no person, no mannequin, no hanger, no text, plain pure white background';
+/* the three picture styles for "describe it". Flux takes no "don't draw" list (naming a hanger draws one), so every prompt says only what to draw:
+   one garment, her colour and shape first, on plain white so the background comes away cleanly. Her presets (settings ⋯ › describe it) shape all three. */
+const clip = (v, n) => String(v || '').replace(/[^\w\s\-'&/.#]/g, '').trim().slice(0, n);
+const DSTYLE = { view: 'front', shown: 'flat', lines: 'fine', wire: '#E62CC0', light: 'studio', check: true };
+const WIRES = { '#E62CC0': 'glowing magenta', '#CFF002': 'glowing chartreuse yellow-green', '#5F7300': 'olive green', '#262D14': 'dark ink' };
+function dstyleOf(o) { o = o || {}; return {
+  view: ['front', 'back', 'flat lay'].includes(o.view) ? o.view : DSTYLE.view, shown: ['flat', 'form'].includes(o.shown) ? o.shown : DSTYLE.shown,
+  lines: ['fine', 'bold', 'shaded'].includes(o.lines) ? o.lines : DSTYLE.lines, wire: WIRES[o.wire] ? o.wire : DSTYLE.wire,
+  light: ['studio', 'daylight'].includes(o.light) ? o.light : DSTYLE.light, check: o.check == null ? DSTYLE.check : !!o.check }; }
+const PAIR = /\b(trousers|pants|jeans|shorts|leggings|chinos|slacks|shoes|boots|loafers|sneakers|heels|sandals|flats|mules|clogs|trainers|socks|gloves|earrings|sunglasses|glasses)$/i;
+const garment = g => { const t = g.type || 'garment', pair = PAIR.test(t), head = [g.colour, g.shape, t].filter(Boolean).join(' ');
+  return `${pair ? 'one pair of' : 'one single'} ${head}${g.spec ? ` (${g.spec})` : ''}${g.colour ? `, the ${t} ${pair ? 'are' : 'is'} ${g.colour}` : ''}`; };
+const VIEW = { front: 'seen straight from the front', back: 'seen straight from the back', 'flat lay': 'laid out flat, seen from directly above' };
+const SHOWN = st => st.shown === 'form' ? 'displayed on a plain white dress form' : 'floating on its own, isolated product cut-out';
+const ALONE = ', centred with the whole garment in frame, the only object in the picture, on a plain pure white background';
 const STYLES = {
-  sketch: t => `fashion technical flat sketch of ${t}, clean black ink line drawing with fine detail lines, no colour fill${PLAIN}`,
-  wireframe: t => `3D wireframe mesh of ${t}, thin glowing magenta (#E62CC0) polygon lines and quad grid following the garment's form, transparent surfaces, technical CAD wireframe render${PLAIN}`,
-  render: t => `photorealistic studio product photo of ${t}, invisible ghost mannequin, true colours and fabric texture, soft even light${PLAIN}`
+  sketch: (g, st) => `technical fashion flat sketch of ${garment(g)}, ${VIEW[st.view]}, ${st.lines === 'bold' ? 'bold confident black ink outlines' : st.lines === 'shaded' ? 'fine black ink outlines with soft grey pencil shading' : 'clean fine black ink line drawing with fine detail lines, white fill'}, ${SHOWN(st)}${ALONE}`,
+  wireframe: (g, st) => `3D wireframe mesh of ${garment(g)}, ${VIEW[st.view]}, thin ${WIRES[st.wire]} (${st.wire}) polygon lines and a quad grid following the garment's form, see-through surfaces, technical CAD wireframe render, ${SHOWN(st)}${ALONE}`,
+  render: (g, st) => `photorealistic studio product photo of ${garment(g)}, ${VIEW[st.view]}, true colour and fabric texture, ${st.light === 'daylight' ? 'warm soft daylight' : 'soft even studio light'}, ${st.shown === 'form' ? 'displayed on a plain white dress form' : 'floating as a hollow 3D garment shape, e-commerce cut-out style'}${ALONE}`
 };
+/* check a drawing before showing it: one garment, the right type, the right colour, nothing else in the picture. true / false, or null when the checker can't answer */
+async function looksRight(env, jpg, g) {
+  try {
+    const q = `Look at this picture and answer each question with yes or no, in order, separated by spaces, nothing else. 1. Is there exactly one piece of clothing? 2. Is it ${g.type ? 'a ' + g.type : 'a single garment'}? 3. Is its main colour ${g.colour || 'any colour'}? 4. Is there a person, a hanger, or a second piece of clothing?`;
+    const r = await env.AI.run('@cf/llava-hf/llava-1.5-7b-hf', { image: [...new Uint8Array(jpg)], prompt: q, max_tokens: 24 });
+    const a = String(r && (r.description || r.response) || '').toLowerCase().match(/\b(yes|no)\b/g);
+    if (!a || a.length < 4) return null;
+    return a[0] === 'yes' && a[1] === 'yes' && (a[2] === 'yes' || !g.colour) && a[3] === 'no';
+  } catch (e) { return null; }
+}
 
 /* ---------- wishlist watching: price, sale, stock in her size, restock, sold out ---------- */
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
@@ -522,7 +559,7 @@ async function pushAll(env, payload) {
 }
 /* each morning (cron in wrangler.jsonc): ask about yesterday's planned outfit, or what she wore if nothing was planned */
 /* notification times (settings ⋯): kept in kv 'prefs'; times are HH:MM in Los Angeles, checked every 15 minutes */
-const PREFS = { morning: '08:00', morningOn: true, wishAt: 'now', feed: false };
+const PREFS = { morning: '08:00', morningOn: true, wishAt: 'now', feed: false, dstyle: null };
 
 /* the Home Screen widget's feed (12/20, Ariana): read-only, no sign-in (a widget can't sign in), and only while she has it on in settings.
    It carries today's planned outfit (names, categories, cut-outs), whether she marked it worn, and the wishlist with live prices
