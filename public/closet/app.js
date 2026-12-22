@@ -875,11 +875,18 @@ document.addEventListener('click', async e => {
   if ('save' in d) {
     const ids = worn(); if (!ids.length) return toast('Add a piece first');
     const cur = S.fitId && S.d.outfits.find(o => o.id === S.fitId), fit = Object.fromEntries(ids.filter(id => S.fit[id]).map(id => [id, S.fit[id]]));
-    sheet(`<h2>// save outfit</h2><label class="fld"><span>name</span><input id="oname" placeholder="Office, cold" value="${esc(cur ? cur.name : '')}"></label>
-      ${cur ? '<button class="big p" id="oupd">Save changes to this outfit</button><button class="big" id="osave">Save as a new outfit</button>' : '<button class="big p" id="osave">Save</button>'}`);
+    // a saved outfit is kept until it is deleted (Ariana 12/22): saving from an outfit you opened makes a new one;
+    // replacing the original is a separate, deliberate step that asks twice
+    sheet(`<h2>// save outfit</h2><label class="fld"><span>name</span><input id="oname" placeholder="Office, cold" value="${esc(cur ? cur.name + ' 2' : '')}"></label>
+      <button class="big p" id="osave">${cur ? 'Save as a new outfit' : 'Save'}</button>
+      ${cur ? `<p class="sub" style="margin:4px 0 8px">“${esc(cur.name)}” stays as it is.</p><button class="big" id="oupd">Replace “${esc(cur.name)}” instead</button>` : ''}`);
     $('#oname').focus();
-    const save = async id => { const r = await post('outfit', { id, name: $('#oname').value.trim() || 'Outfit', pieces: ids, fit }); S.fitId = r.id; await load(); close(); toast('Saved to outfits'); };
-    $('#osave').onclick = () => save(null); if ($('#oupd')) $('#oupd').onclick = () => save(cur.id);
+    const save = async id => { const r = await post('outfit', { id, name: $('#oname').value.trim() || 'Outfit', pieces: ids, fit }); S.fitId = r.id; await load(); close(); toast(id ? 'Outfit replaced' : 'Saved to outfits'); };
+    $('#osave').onclick = () => save(null);
+    if ($('#oupd')) { let armed = 0; $('#oupd').onclick = () => {
+      if (Date.now() - armed < 5000) return save(cur.id);
+      armed = Date.now(); $('#oupd').textContent = `Tap again to replace “${cur.name}”`; $('#oupd').classList.add('warnb');
+      setTimeout(() => { if ($('#oupd') && Date.now() - armed >= 5000) { $('#oupd').textContent = `Replace “${cur.name}” instead`; $('#oupd').classList.remove('warnb'); } }, 5100); }; }
     return;
   }
   if ('refit' in d) { S.fit = {}; return draw(); }
@@ -891,7 +898,9 @@ document.addEventListener('click', async e => {
     sheet(`<h2>// ${esc(o.name)}</h2><div class="pick">${o.pieces.map(id => P(id) ? `<button disabled>${pic(P(id))}<span>${esc(P(id).name)}</span></button>` : '').join('')}</div>
       <button class="big p" id="otry">Try it on</button><button class="big" id="odel">Delete outfit</button>`);
     $('#otry').onclick = () => { S.wear = {}; S.acc = []; S.fit = { ...(o.fit || {}) }; S.fitId = o.id; o.pieces.forEach(id => { const p = P(id); if (p && SLOT[p.cat]) S.wear[SLOT[p.cat]] = id; else if (p && p.cat === 'accessories') S.acc.push(id); }); close(); S.tab = 'try on'; draw(); };
-    $('#odel').onclick = async () => { await api('outfit/' + o.id, { method: 'DELETE' }); await load(); close(); draw(); };
+    let armed = 0;   // deleting asks twice too
+    $('#odel').onclick = async () => { if (Date.now() - armed > 5000) { armed = Date.now(); $('#odel').textContent = 'Tap again to delete this outfit'; $('#odel').classList.add('warnb'); return; }
+      await api('outfit/' + o.id, { method: 'DELETE' }); await load(); close(); draw(); toast('Outfit deleted'); };
     return;
   }
   if (d.day) {

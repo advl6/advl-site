@@ -211,3 +211,5 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .kcv{max-width:100%;max-height:100%;object-fit:contain;cursor:crosshair;touch-action:manipulation}
 .kcbar{margin:8px 0 12px}.kcbar .k{margin:0 0 6px}
 .kcs{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--soft,#6b6b5a)}.kcs input{flex:1;accent-color:var(--acc)}
+
+.big.warnb{border-color:#B0413E;color:#B0413E}
