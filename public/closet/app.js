@@ -610,6 +610,8 @@ function settings() {
     <p class="k" style="margin:18px 0 6px">// notification times</p>
     <div class="nt"><label class="chk" style="margin:0"><input type="checkbox" id="mon" ${pr.morningOn ? 'checked' : ''}> did you wear it?</label><input type="time" id="mtime" step="900" value="${pr.morning}" ${pr.morningOn ? '' : 'disabled'}></div>
     <p class="sub" style="margin:4px 0 12px">Asks about yesterday’s outfit at this time each day.</p>
+    <div class="nt"><label class="chk" style="margin:0"><input type="checkbox" id="xon" ${pr.wxOn ? 'checked' : ''}> morning weather</label><input type="time" id="xtime" step="900" value="${pr.wx || '06:30'}" ${pr.wxOn ? '' : 'disabled'}></div>
+    <p class="sub" style="margin:4px 0 12px">Now and later temperatures, wind chill, rain and what to layer. <button class="lnk" id="xtest" type="button">send one now</button></p>
     <div class="nt"><span>wishlist alerts</span><select id="wmode"><option value="now"${pr.wishAt === 'now' ? ' selected' : ''}>right away</option><option value="at"${pr.wishAt !== 'now' ? ' selected' : ''}>once a day at</option></select><input type="time" id="wtime" step="900" value="${pr.wishAt === 'now' ? '18:00' : pr.wishAt}" ${pr.wishAt === 'now' ? 'hidden' : ''}></div>
     <p class="sub" style="margin:4px 0 0" id="ntmsg">Price, sale and stock alerts. Times are rounded to the quarter hour.</p>
     ${S.d.owner ? `<p class="k" style="margin:18px 0 6px">// invite codes</p><p class="sub" style="margin-bottom:8px">Each code opens one new closet, once. Only you see this section.</p><div id="invs"><p class="sub">loading…</p></div>
@@ -633,12 +635,14 @@ function settings() {
   if ($('#pushon')) $('#pushon').onclick = pushOn;
   const savePrefs = async () => {
     const wm = $('#wmode').value; $('#wtime').hidden = wm === 'now'; $('#mtime').disabled = !$('#mon').checked;
-    try { const r = await post('prefs', { morningOn: $('#mon').checked, morning: $('#mtime').value, wishAt: wm === 'now' ? 'now' : $('#wtime').value }); S.d.prefs = r.prefs; $('#ntmsg').textContent = 'Saved.'; }
+    $('#xtime').disabled = !$('#xon').checked;
+    try { const r = await post('prefs', { wxOn: $('#xon').checked, wx: $('#xtime').value, morningOn: $('#mon').checked, morning: $('#mtime').value, wishAt: wm === 'now' ? 'now' : $('#wtime').value }); S.d.prefs = r.prefs; $('#ntmsg').textContent = 'Saved.'; }
     catch (e) { $('#ntmsg').textContent = 'Couldn’t save. Try again.'; }
   };
   if (S.d.owner) invWire();
   if ($('#feedon')) $('#feedon').onchange = async () => { try { const r = await post('prefs', { feed: $('#feedon').checked }); S.d.prefs = r.prefs; $('#fdmsg').textContent = r.prefs.feed ? 'On. The widget can show today’s outfit and wishlist.' : 'Off. The widget shows nothing.'; } catch (e) { $('#fdmsg').textContent = 'Couldn’t save. Try again.'; } };
-  ['mon', 'mtime', 'wmode', 'wtime'].forEach(id => $('#' + id) && ($('#' + id).onchange = savePrefs));
+  ['mon', 'mtime', 'wmode', 'wtime', 'xon', 'xtime'].forEach(id => $('#' + id) && ($('#' + id).onchange = savePrefs));
+  if ($('#xtest')) $('#xtest').onclick = async () => { try { const r = await post('wx/test'); toast(r.sent ? 'Weather sent' : 'Not sent. Turn reminders on first.'); } catch (e) { toast('Couldn’t get the weather. Try again.'); } };
   $('#mefile').onchange = async e => { const f = e.target.files[0]; if (!f) return; draft = {}; await takePhotoTo(f); };
   $('#signout').onclick = async () => { await post('logout'); close(); gate('login'); };
 }

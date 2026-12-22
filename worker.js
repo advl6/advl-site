@@ -35,6 +35,7 @@ export default {
         const e = scope(env, uid); try { await schema(e); } catch (x) { continue; }
         const pr = await prefs(e);
         if (pr.morningOn && due(pr.morning, now) && (await kvGet(e, 'sent_morning')) !== today) { await kvSet(e, 'sent_morning', today); await morning(e).catch(() => {}); }
+        if (pr.wxOn && due(pr.wx, now) && (await kvGet(e, 'sent_wx')) !== today) { await kvSet(e, 'sent_wx', today); await wxBrief(e).catch(() => {}); }
         if (pr.wishAt !== 'now' && due(pr.wishAt, now) && (await kvGet(e, 'sent_wish')) !== today) { await kvSet(e, 'sent_wish', today); await wishRoundup(e).catch(() => {}); }
         if (+now.slice(3) < 15) await watchAll(e).catch(() => {});
       }
@@ -424,7 +425,7 @@ async function closet(request, env, url) {
   }
   if (path === 'prefs' && M === 'POST') {
     const b = await body(), cur = await prefs(env), t = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? v : null;
-    const next = { morning: t(b.morning) || cur.morning, morningOn: b.morningOn == null ? cur.morningOn : !!b.morningOn, wishAt: b.wishAt === 'now' ? 'now' : t(b.wishAt) || cur.wishAt, feed: b.feed == null ? cur.feed : !!b.feed, dstyle: b.dstyle ? dstyleOf(b.dstyle) : dstyleOf(cur.dstyle) };
+    const next = { morning: t(b.morning) || cur.morning, morningOn: b.morningOn == null ? cur.morningOn : !!b.morningOn, wishAt: b.wishAt === 'now' ? 'now' : t(b.wishAt) || cur.wishAt, feed: b.feed == null ? cur.feed : !!b.feed, wx: t(b.wx) || cur.wx, wxOn: b.wxOn == null ? cur.wxOn : !!b.wxOn, dstyle: b.dstyle ? dstyleOf(b.dstyle) : dstyleOf(cur.dstyle) };
     await kvSet(env, 'prefs', JSON.stringify(next)); return J({ prefs: next });
   }
   if (path === 'push/key') return J({ key: (await vapid(env)).pub });
@@ -433,6 +434,7 @@ async function closet(request, env, url) {
     await DB.prepare('INSERT INTO subs (endpoint,sub,created) VALUES (?,?,?) ON CONFLICT(endpoint) DO UPDATE SET sub=excluded.sub').bind(s.endpoint, JSON.stringify(s), Date.now()).run();
     return J({ ok: true });
   }
+  if (path === 'wx/test' && M === 'POST') return J({ sent: await wxBrief(env) });
   if (path === 'push/test' && M === 'POST') return J({ sent: await pushAll(env, { title: 'advl closet', body: 'Reminders are on. Each morning you\u2019ll get a check-in here.', url: '/closet/' }) });
   return J({ error: 'not found' }, 404);
 }
@@ -770,7 +772,7 @@ async function pushAll(env, payload) {
 }
 /* each morning (cron in wrangler.jsonc): ask about yesterday's planned outfit, or what she wore if nothing was planned */
 /* notification times (settings ⋯): kept in kv 'prefs'; times are HH:MM in Los Angeles, checked every 15 minutes */
-const PREFS = { morning: '08:00', morningOn: true, wishAt: 'now', feed: false, dstyle: null };
+const PREFS = { morning: '08:00', morningOn: true, wishAt: 'now', feed: false, dstyle: null, wx: '06:30' };
 
 /* the Home Screen widget's feed (12/20, Ariana): read-only, no sign-in (a widget can't sign in), and only while she has it on in settings.
    It carries today's planned outfit (names, categories, cut-outs), whether she marked it worn, and the wishlist with live prices
@@ -806,7 +808,8 @@ async function feed(request, env, path, M, body) {
   }).sort((a, b) => (a.trend === 'eq') - (b.trend === 'eq')).slice(0, 12);
   return J({ day: today, outfit: o ? { name: o.name, worn: p.worn || null, pieces: ids.map(id => pieces.find(x => x.id === id)).filter(Boolean).map(x => ({ name: x.name, cat: x.cat, img: x.photo ? '/api/closet/feed/img/' + x.id : null })) } : null, wish });
 }
-async function prefs(env) { try { return { ...PREFS, ...JSON.parse(await kvGet(env, 'prefs') || '{}') }; } catch (e) { return { ...PREFS }; } }
+async function prefs(env) { const base = { ...PREFS, wxOn: !env.UID };   // the morning weather is on for Ariana, off for friends until they turn it on
+  try { return { ...base, ...JSON.parse(await kvGet(env, 'prefs') || '{}') }; } catch (e) { return base; } }
 const hhmm = () => new Intl.DateTimeFormat('en-GB', { timeZone: ZONE, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
 const mins = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
 const due = (t, now) => /^\d\d:\d\d$/.test(t || '') && mins(now) >= mins(t) && mins(now) < mins(t) + 15;
@@ -816,6 +819,25 @@ async function wishRoundup(env) {
   await kvSet(env, 'wish_queue', '[]');
   const body = q.length === 1 ? q[0] : q.slice(0, 4).join('\n') + (q.length > 4 ? `\n+ ${q.length - 4} more` : '');
   await pushAll(env, { title: 'advl closet · wishlist', body, url: '/closet/#wish' });
+}
+/* the morning weather (12/22, Ariana: every morning at 6:30, now and later temperatures, wind chill, rain or not, suggested layers).
+   Same spot as the plan's feels-like (Hyde & Post, San Francisco), from Open-Meteo. Wording is ours, for her to replace. */
+async function wxBrief(env) {
+  const u = 'https://api.open-meteo.com/v1/forecast?latitude=37.79&longitude=-122.42&current=temperature_2m,apparent_temperature,wind_speed_10m'
+    + '&hourly=temperature_2m,apparent_temperature,precipitation_probability,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FLos_Angeles&forecast_days=1';
+  const j = await (await fetch(u)).json(), H = j.hourly, c = j.current; if (!H || !c) return 0;
+  const R = n => Math.round(n), hr = i => { const h = +H.time[i].slice(11, 13); return (h % 12 || 12) + (h < 12 ? ' AM' : ' PM'); };
+  const day_ = H.time.map((t, i) => i).filter(i => { const h = +H.time[i].slice(11, 13); return h >= 7 && h <= 21; });
+  const hi = day_.reduce((a, i) => H.temperature_2m[i] > H.temperature_2m[a] ? i : a, day_[0]);
+  const lo = Math.min(...day_.map(i => H.apparent_temperature[i])), top = Math.max(...day_.map(i => H.apparent_temperature[i]));
+  const eve = H.time.findIndex(t => t.endsWith('18:00')), wind = Math.max(...day_.map(i => H.wind_speed_10m[i]));
+  const rp = Math.max(...day_.map(i => H.precipitation_probability[i] || 0)), r1 = day_.find(i => (H.precipitation_probability[i] || 0) >= 40);
+  const rain = rp >= 40 ? `Rain likely${r1 != null ? ' from ' + hr(r1) : ''} (${rp}%).` : rp >= 20 ? `Small chance of rain (${rp}%).` : 'No rain.';
+  const L = lo <= 40 ? ['thermal base', 'sweater', 'warm coat'] : lo <= 50 ? ['long sleeve', 'sweater', 'coat'] : lo <= 58 ? ['long sleeve', 'light jacket'] : lo <= 66 ? ['tee', 'light layer'] : ['tee'];
+  if (rp >= 50) L.push('rain jacket or umbrella'); else if (rp >= 30) L.push('maybe an umbrella');
+  if (wind >= 15) L.push('something windproof');
+  const body = `High ${R(H.temperature_2m[hi])}° at ${hr(hi)}${eve >= 0 ? ` · ${R(H.temperature_2m[eve])}° at 6 PM` : ''} · wind up to ${R(wind)} mph, feels as low as ${R(lo)}°. ${rain}\nLayers: ${L.join(', ')}${top - lo >= 12 ? ' (one to take off midday)' : ''}.`;
+  return pushAll(env, { title: `${R(c.temperature_2m)}° now · feels like ${R(c.apparent_temperature)}°`, body, url: '/closet/#plan' });
 }
 async function morning(env) {
   await schema(env);
