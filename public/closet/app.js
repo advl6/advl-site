@@ -150,7 +150,7 @@ const V = {
       const list = all.filter(p => p.sec === 'out'), n = k => list.filter(p => (p.kind || 'donate') === k).length;
       h += `<div class="seg">${['sell', 'donate', 'gift'].map(k => `<button class="${k === S.out ? 'on' : ''}" data-out="${k}">${k} · ${n(k)}</button>`).join('')}</div>`;
       const ls = list.filter(p => (p.kind || 'donate') === S.out);
-      h += ls.map(p => `<div class="card"><span class="ar">${pic(p)}</span><span class="tx"><b>${esc(p.name)}</b><span class="sub">${esc([p.price, p.size].filter(Boolean).join(' · ') || S.out)}</span>
+      h += ls.map(p => `<div class="card"><span class="ar">${pic(p)}</span><span class="tx"><b>${esc(p.name)}</b><span class="sub">${esc([priceText(p.price), p.size].filter(Boolean).join(' · ') || S.out)}</span>
         <span class="acts">${S.out === 'sell' ? `<button class="sm p" data-copy="${p.id}">copy listing</button><a class="sm" href="https://www.depop.com/" target="_blank" rel="noopener">open Depop ↗</a>` : ''}<button class="sm" data-piece="${p.id}">edit</button><button class="sm" data-move="${p.id}" data-to="closet">keep it</button></span></span></div>`).join('')
         || `<p class="pad soft">Nothing to ${S.out} yet. Open a piece in your closet and move it here.</p>`;
     } else if (S.sec === 'wash') {
@@ -171,7 +171,7 @@ const V = {
       return `<div class="lay${p.sec === 'wish' ? ' w' : ''}${S.cur === p.id ? ' cur' : ''}" data-lay="${p.id}" style="top:${top}%;width:${dress ? 56 : w}%;height:${dress ? 62 : hgt}%;${s === 'bag' ? 'left:78%;' : ''}z-index:${zOf(p.id)};transform:${fitT(S.fit[p.id])}">${pic(p)}</div>`; };
     const accLay = id => { const p = P(id); if (!p) return ''; const [top, w, hgt, left] = accPos(p);
       return `<div class="lay acc${p.sec === 'wish' ? ' w' : ''}${S.cur === p.id ? ' cur' : ''}" data-lay="${p.id}" style="top:${top}%;width:${w}%;height:${hgt}%;${left != null ? `left:${left}%;` : ''}z-index:${zOf(p.id)};transform:${fitT(S.fit[p.id])}">${pic(p)}</div>`; };
-    const wishes = worn().map(P).filter(p => p && p.sec === 'wish'), cost = wishes.reduce((n, p) => n + (((S.d.watch || {})[p.id] || {}).price ?? (parseFloat(String(p.price || '').replace(/[^\d.]/g, '')) || 0)), 0);
+    const wishes = worn().map(P).filter(p => p && p.sec === 'wish'), cost = wishes.reduce((n, p) => { const w = (S.d.watch || {})[p.id] || {}, q = priceParse(p.price); return n + ((w.price != null ? toUSD(w.price, w.cur) : q ? toUSD(q.n, q.cur) : 0) || 0); }, 0);
     const body = S.mode === 'photo' && S.d.me ? `<img src="/api/closet/photo/${esc(S.d.me.slice(2))}" alt="your photo">` : doll();
     const order = ['bottom', 'shoes', 'top', 'coat', 'bag'];
     const feels = S.wx[dayStr(0)];
@@ -211,12 +211,30 @@ function morningCard() {
     : `<p class="sub" style="margin:6px 0 8px">Nothing was planned. Pick what you wore and it goes on the wash list.</p><div class="acts"><button class="sm p" data-wore="other">Pick pieces</button><button class="sm" data-wore="no">Skip</button></div>`}</div>`;
 }
 /* ---------- wishlist card: today's price, the old one crossed out, what changed, a small price line ---------- */
-const money = (n, cur) => n == null ? '' : (!cur || cur === 'USD' ? '$' : cur + ' ') + (Math.round(n * 100) % 100 ? n.toFixed(2) : String(Math.round(n)));
+/* prices always show in US dollars; another currency comes second, converted with the day's rates from the server (Ariana 12/21) */
+const SYM = { USD: '$', EUR: '€', GBP: '£', JPY: '¥' };
+const amt = n => Math.round(n * 100) % 100 ? n.toFixed(2) : String(Math.round(n));
+const toUSD = (n, cur) => { if (n == null || isNaN(n)) return null; if (!cur || cur === 'USD') return n; const r = S.d && S.d.fx && S.d.fx[cur]; return r ? n / r : null; };
+const money = (n, cur) => {
+  if (n == null || isNaN(n)) return '';
+  if (!cur || cur === 'USD') return '$' + amt(n);
+  const own = (SYM[cur] || cur + ' ') + amt(n), u = toUSD(n, cur);
+  return u != null ? '$' + amt(Math.round(u)) + ' · ' + own : own;
+};
+const CURW = [[/€|\bEUR\b/i, 'EUR'], [/£|\bGBP\b/i, 'GBP'], [/¥|\bJPY\b/i, 'JPY'], [/\bC\$|\bCA\$|\bCAD\b/i, 'CAD'], [/\bA\$|\bAU\$|\bAUD\b/i, 'AUD'], [/\bCHF\b/i, 'CHF'], [/\bSEK\b|\bkr\b/i, 'SEK'], [/\bDKK\b/i, 'DKK'], [/\bNOK\b/i, 'NOK'], [/\bMXN\b/i, 'MXN'], [/\bKRW\b|₩/i, 'KRW']];
+const priceParse = v => {   // "$410", "814", "€120", "EUR 120,50", "1,250" → {n, cur}
+  const t = String(v ?? '').trim(); if (!t) return null;
+  const cur = (CURW.find(([re]) => re.test(t)) || [0, /\$|\bUSD\b/.test(t) || /^[\d.,\s]+$/.test(t) ? 'USD' : null])[1];
+  let num = (t.match(/[\d][\d.,\s]*/) || [''])[0].replace(/\s/g, '');
+  if (/,\d{2}$/.test(num) && !/\.\d{2}$/.test(num)) num = num.replace(/\./g, '').replace(',', '.'); else num = num.replace(/,/g, '');
+  const n = parseFloat(num); return isNaN(n) ? null : { n, cur };
+};
+const priceText = v => { const p = priceParse(v); return p && p.cur ? money(p.n, p.cur) : String(v ?? '').trim(); };
 const ago = t => { const m = (Date.now() - t) / 6e4; return m < 60 ? Math.max(1, Math.round(m)) + 'm ago' : m < 2880 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; };
 function wishCard(p) {
   const w = (S.d.watch || {})[p.id], hi = (S.d.hist || {})[p.id] || [], tags = [];
   const img = p.photo ? pic(p) : p.note && /^https:/.test(p.note) ? `<img class="ph" src="${esc(p.note)}" alt="">` : pic(p);
-  let price = p.price ? esc(p.price) : '', was = '';
+  let price = p.price ? esc(priceText(p.price)) : '', was = '';
   if (w && w.price != null) {
     price = money(w.price, w.cur);
     if (w.was && w.was > w.price) { was = money(w.was, w.cur); tags.push(['', `on sale −${Math.round((1 - w.price / w.was) * 100)}%`]); }
@@ -625,7 +643,7 @@ function importSheet(d) {
   if (!items.length) { toast('Nothing to import in that file'); return; }
   sheet(`<h2>// import · ${items.length} pieces</h2><p class="sub" style="margin-bottom:10px">${d.source ? esc(d.source) + '. ' : ''}${wish ? 'Untick anything you don’t want. Links are watched for price drops and stock.' : 'Untick anything that isn’t yours. Pictures are cut out as they’re added.'}</p>
     <div class="imp">${items.map((x, i) => `<label class="ir"><input type="checkbox" data-i="${i}" ${x._have ? 'disabled' : x.on === false ? '' : 'checked'}><span class="ar">${x.image ? `<img class="ph" src="${esc(x.image)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : ''}</span>
-      <span class="tx"><b>${esc(x.name)}</b><span class="sub">${x._have ? 'already in your ' + where : esc([x.shop, x.size && 'size ' + x.size, x.price].filter(Boolean).join(' · '))}</span>
+      <span class="tx"><b>${esc(x.name)}</b><span class="sub">${x._have ? 'already in your ' + where : esc([x.shop, x.size && 'size ' + x.size, x.price && priceText(x.price)].filter(Boolean).join(' · '))}</span>
       <select data-c="${i}">${CATS.map(c => `<option${c === x.cat ? ' selected' : ''}>${c}</option>`).join('')}</select></span></label>`).join('')}</div>
     <button class="big p" id="impgo">Add to my ${where}</button><p class="err" id="imperr"></p>`);
   const relink = items.some(x => x._have && x.image && !x._have.src);
@@ -668,7 +686,7 @@ async function pushOn() {
   } catch (e) { toast('Couldn’t turn reminders on. Try again.'); }
 }
 function listing(p) {
-  return [p.name, p.note, p.size ? 'Size: ' + p.size : '', p.price ? 'Price: ' + p.price : ''].filter(Boolean).join('\n');
+  return [p.name, p.note, p.size ? 'Size: ' + p.size : '', p.price ? 'Price: ' + priceText(p.price) : ''].filter(Boolean).join('\n');
 }
 
 /* ---------- weather: the coldest feels-like of each day at home ---------- */

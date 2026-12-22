@@ -234,7 +234,7 @@ async function closet(request, env, url) {
       DB.prepare('SELECT * FROM watch'), DB.prepare('SELECT id,t,price FROM hist WHERE t > ? ORDER BY t').bind(Date.now() - 120 * 864e5)]);
     const hist = {}; for (const r of hi.results) (hist[r.id] = hist[r.id] || []).push([r.t, r.price]);
     return J({ pieces: p.results, wash: w.results, outfits: o.results.map(x => ({ ...x, pieces: JSON.parse(x.pieces || '[]'), fit: JSON.parse(x.fit || '{}') })), plan: pl.results, subs: s.results[0].n, today: day(), me: await kvGet(env, 'me_photo'), prefs: await prefs(env), owner: !uid, name: uid ? ((await users(genv))[uid] || {}).name : 'advl', uid: uid || null, limits: uid ? await limits(genv) : null,
-      watch: Object.fromEntries(wa.results.map(r => [r.id, r])), hist });
+      watch: Object.fromEntries(wa.results.map(r => [r.id, r])), hist, fx: await fxRates(genv).catch(() => null) });
   }
   if (path === 'piece' && M === 'POST') {
     const b = await body(), id = b.id || rid(9), f = ['name', 'cat', 'sec', 'kind', 'note', 'color', 'photo', 'shop', 'price', 'url', 'size', 'src'].map(k => b[k] == null ? null : String(b[k]).slice(0, k === 'note' ? 2000 : 600));
@@ -626,13 +626,32 @@ async function inspect(raw, size) {
   if (out.price == null && !out.stock) out.err = 'no data';
   return out;
 }
-const money = (n, cur) => n == null ? '' : (!cur || cur === 'USD' ? '$' : cur + ' ') + (Math.round(n * 100) % 100 ? n.toFixed(2) : String(Math.round(n)));
+/* prices always show in US dollars; another currency comes second (Ariana 12/21). Rates: units per 1 USD, refreshed twice a day */
+let FX = null;
+async function fxRates(env) {
+  if (FX && Date.now() - FX.at < 12 * 36e5) return FX.r;
+  const c = JSON.parse(await kvGet(env, 'fx') || 'null');
+  if (c && Date.now() - c.at < 12 * 36e5) { FX = c; return c.r; }
+  for (const u of ['https://api.frankfurter.dev/v1/latest?base=USD', 'https://open.er-api.com/v6/latest/USD']) {
+    try { const j = await (await fetch(u, { headers: { accept: 'application/json' } })).json(); if (j && j.rates && j.rates.EUR) { FX = { at: Date.now(), r: { ...j.rates, USD: 1 } }; await kvSet(env, 'fx', JSON.stringify(FX)); return FX.r; } } catch (e) {}
+  }
+  return c ? c.r : null;
+}
+const SYM = { USD: '$', EUR: '€', GBP: '£', JPY: '¥' };
+const amt = n => Math.round(n * 100) % 100 ? n.toFixed(2) : String(Math.round(n));
+const money = (n, cur, fx) => {
+  if (n == null) return '';
+  if (!cur || cur === 'USD') return '$' + amt(n);
+  const own = (SYM[cur] || cur + ' ') + amt(n), r = fx && fx[cur];
+  return r ? '$' + amt(Math.round(n / r)) + ' · ' + own : own;
+};
 async function checkOne(env, p, notify, given) {   // given: what the Share Shortcut read on the page
   const DB = env.DB, prev = await DB.prepare('SELECT * FROM watch WHERE id=?').bind(p.id).first();
   const now = Date.now(), x = given || await inspect(p.url, p.size).catch(e => ({ err: 'fetch' }));
   if (x.err && !x.stock) { await DB.prepare('INSERT INTO watch (id,checked,err) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,err=excluded.err').bind(p.id, now, x.err).run(); return { ...(prev || {}), id: p.id, checked: now, err: x.err }; }
   const price = x.price, low = price == null ? prev?.low ?? null : Math.min(price, prev?.low ?? price), high = price == null ? prev?.high ?? null : Math.max(price, prev?.high ?? price);
   const st = x.stock === 'gone' ? 'gone' : (p.size && x.size_stock) || x.stock, pst = prev ? (prev.stock === 'gone' ? 'gone' : (p.size && prev.size_stock) || prev.stock) : null;
+  const fx = x.cur && x.cur !== 'USD' ? await fxRates(env).catch(() => null) : null, $ = (n, c) => money(n, c, fx);
   const ev = [];
   if (prev && prev.checked && !prev.err) {
     if (st === 'gone' && pst !== 'gone') ev.push('sold out · the listing is gone');
@@ -640,9 +659,9 @@ async function checkOne(env, p, notify, given) {   // given: what the Share Shor
     else if (st === 'in' && (pst === 'out' || pst === 'gone')) ev.push('back in stock' + (p.size && x.size_stock ? ` in ${p.size}` : ''));
     if (price != null && prev.price != null) {
       const onSale = x.was && x.was > price, wasSale = prev.was && prev.was > prev.price;
-      if (prev.low != null && price < prev.low - 0.004) ev.push(`lowest price yet: ${money(price, x.cur)}, was ${money(prev.price, x.cur)}`);
-      else if (onSale && !wasSale) ev.push(`on sale: ${money(price, x.cur)}, was ${money(x.was, x.cur)} (−${Math.round((1 - price / x.was) * 100)}%)`);
-      else if (price < prev.price - 0.004) ev.push(`price drop: ${money(price, x.cur)}, was ${money(prev.price, x.cur)}`);
+      if (prev.low != null && price < prev.low - 0.004) ev.push(`lowest price yet: ${$(price, x.cur)}, was ${$(prev.price, x.cur)}`);
+      else if (onSale && !wasSale) ev.push(`on sale: ${$(price, x.cur)}, was ${$(x.was, x.cur)} (−${Math.round((1 - price / x.was) * 100)}%)`);
+      else if (price < prev.price - 0.004) ev.push(`price drop: ${$(price, x.cur)}, was ${$(prev.price, x.cur)}`);
     }
   }
   const evText = ev.join(' · ') || null;
