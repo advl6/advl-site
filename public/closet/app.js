@@ -273,10 +273,21 @@ function wishCard(p) {
   if (hi.length > 1) { const ys = hi.map(x => x[1]), lo = Math.min(...ys), hh = Math.max(...ys), X = i => 2 + i * 92 / (hi.length - 1), Y = v => hh === lo ? 9 : 3 + (hh - v) * 12 / (hh - lo);
     line = `<svg width="96" height="18" aria-hidden="true"><polyline points="${hi.map((x, i) => X(i).toFixed(1) + ',' + Y(x[1]).toFixed(1)).join(' ')}" fill="none" stroke="#5F7300" stroke-width="1.5"/><circle cx="${X(hi.length - 1)}" cy="${Y(ys[ys.length - 1])}" r="2.6" fill="#E62CC0"/></svg>`; }
   const st = !p.url ? 'no link to watch' : !w ? 'first check soon' : w.err ? (w.good ? (w.via === 'share' ? 'from your share · ' : 'last checked · ') + ago(w.good) : 'can’t check this shop · share it to update') : 'checked ' + ago(w.checked);
-  return `<button class="wc" data-piece="${p.id}"><span class="im">${img}</span><span class="tx"><b>${esc(p.name)}</b><span class="sub">${esc([p.shop, p.size && 'size ' + p.size].filter(Boolean).join(' · '))}</span>
+  return `<div class="wcw"><button class="wc" data-piece="${p.id}"><span class="im">${img}</span><span class="tx"><b>${esc(p.name)}</b><span class="sub">${esc([p.shop, p.size && 'size ' + p.size].filter(Boolean).join(' · '))}</span>
     ${price ? `<span class="pr"><span class="now">${price}</span>${was ? `<span class="was">${was}</span>` : ''}</span>` : ''}
     ${tags.length ? `<span class="tags">${tags.map(([c, t]) => `<span class="tg ${c}">${esc(t)}</span>`).join('')}</span>` : ''}
-    <span class="ln">${line || '<span></span>'}<span>${st}</span></span></span></button>`;
+    <span class="ln">${line || '<span></span>'}<span>${st}</span></span></span></button><button class="sm buyb" data-buy="${p.id}" type="button">+ add to closet</button></div>`;
+}
+/* bought it (12/22, Ariana): a wishlist piece moves to my closet with what you paid and your size; price watching stops on its own (it only checks the wishlist) */
+function buySheet(p) {
+  const w = (S.d.watch || {})[p.id], q = priceParse(p.price || ''), u = w && w.price != null ? toUSD(w.price, w.cur) : q ? toUSD(q.n, q.cur) : null, paid = u != null ? amt(Math.round(u)) : null;
+  sheet(`<h2>// add to closet</h2><div class="row" style="margin:0 0 12px;padding:0;border:0"><span class="ar">${pic(p)}</span><span class="tx"><b>${esc(p.name)}</b><br><span class="sub">${esc(p.shop || '')}</span></span></div>
+    <label class="fld"><span>what you paid</span><input id="bpaid" inputmode="decimal" value="${esc(paid != null ? '$' + paid : (p.price || ''))}"></label>
+    <label class="fld"><span>size</span><input id="bsize" value="${esc(p.size || '')}"></label>
+    <button class="big p" id="bok" type="button">Add to my closet</button><p class="sub" style="margin-top:6px">It leaves your wishlist and price alerts stop.</p>`);
+  $('#bok').onclick = async () => { $('#bok').disabled = true;
+    try { await post('piece', { ...p, sec: 'closet', price: $('#bpaid').value.trim(), size: $('#bsize').value.trim() }); await load(); close(); draw(); toast(p.name + ' is in your closet'); }
+    catch (e) { $('#bok').disabled = false; toast('Couldn’t save. Try again.'); } };
 }
 
 /* ---------- cut-outs on the phone: when the server couldn't remove the background, take away the plain background from the edges in ---------- */
@@ -441,7 +452,7 @@ function pieceSheet(p, sec) {
   sheet(`<h2>// ${p ? 'edit piece' : s === 'wish' ? 'add to wishlist' : 'add a piece'}</h2>
     ${p && (p.photo || /^https:/.test(p.src || '')) ? `<div class="car2" id="car2"><div class="sl"><span class="chip2">no background</span><div class="prev" id="prev">${pic(draft)}</div></div><div class="sl"><span class="chip2">in situ</span><div class="prev situ"><img class="ph" id="situimg" src="${p.photo ? '/api/closet/situ/' + esc(p.photo.slice(2)) + '?v=' + Date.now() : esc(p.src)}" alt="${esc(p.name)} in situ" referrerpolicy="no-referrer"></div></div></div><div class="dots2" id="dots2"><i class="on"></i><i></i></div>`
       : `<div class="prev" id="prev">${draft.photo ? pic(draft) : draft._img ? `<img class="ph" src="${esc(draft._img)}" alt="">` : '<span class="sub">no photo yet</span>'}</div>`}
-    ${p && (p.sec === 'closet' || p.photo) ? `<div class="acts" style="margin-bottom:10px">${p.sec === 'closet' ? `<button class="sm" id="towash" type="button">${inWash(p.id) ? 'washed ✓' : 'put in the wash'}</button>` : ''}${p.photo ? '<span class="pa" data-for="0"><button class="sm" id="recutnow" type="button">redo cut-out</button>' + (partsFor(p) ? '<button class="sm" id="isonow" type="button">keep just the piece</button>' : '') + '<button class="sm" id="kcnow" type="button">keep one colour</button><button class="sm" id="revert" type="button">use in situ for try on</button></span><span class="pa" data-for="1" hidden><button class="sm" id="situnew" type="button">change in situ photo</button></span>' : ''}</div><p class="sub" id="isomsg"></p>` : ''}
+    ${p && (p.sec === 'closet' || p.sec === 'wish' || p.photo) ? `<div class="acts" style="margin-bottom:10px">${p.sec === 'closet' ? `<button class="sm" id="towash" type="button">${inWash(p.id) ? 'washed ✓' : 'put in the wash'}</button>` : ''}${p.sec === 'wish' ? `<button class="sm p" id="tobuy" type="button">+ add to closet</button>` : ''}${p.photo ? '<span class="pa" data-for="0"><button class="sm" id="recutnow" type="button">redo cut-out</button>' + (partsFor(p) ? '<button class="sm" id="isonow" type="button">keep just the piece</button>' : '') + '<button class="sm" id="kcnow" type="button">keep one colour</button><button class="sm" id="revert" type="button">use in situ for try on</button></span><span class="pa" data-for="1" hidden><button class="sm" id="situnew" type="button">change in situ photo</button></span>' : ''}</div><p class="sub" id="isomsg"></p>` : ''}
     <label class="fld"><span>${s === 'wish' ? 'shop link' : 'link to the listing, or to the picture itself'}</span><input id="url" type="url" inputmode="url" placeholder="https://" value="${esc(draft.url || '')}"></label><button class="sm" id="readlink" type="button">use this link</button><p class="err" id="lerr"></p>${p && S.d.watch && S.d.watch[p.id] && S.d.watch[p.id].err ? '<p class="sub" style="margin:-4px 0 12px">This shop blocks automatic checks. Share it again from Safari to update its price and stock.</p>' : ''}
     <div class="acts" style="margin:0 0 12px"><label class="sm p" style="display:inline-flex;align-items:center">${draft.photo || draft._blob ? 'change photo' : '+ photo'}<input id="file" type="file" accept="image/*" hidden></label><button class="sm" id="paste" type="button">paste a cut-out</button>${s !== 'wish' ? '<button class="sm" id="desc" type="button">describe it</button>' : ''}</div>
     <div id="descp" hidden><label class="fld"><span>what is it?</span><textarea id="dtext" placeholder="black wool midi skirt, A-line, side slit, small gold button at the waist"></textarea></label>
@@ -502,6 +513,7 @@ function pieceSheet(p, sec) {
     b.disabled = false;
   };
   if ($('#kcnow')) $('#kcnow').onclick = () => keepColour(p);
+  if ($('#tobuy')) $('#tobuy').onclick = () => buySheet(p);
   if ($('#towash')) $('#towash').onclick = async () => { const on = !inWash(p.id); await post('wash', { ids: [p.id], on }); await load(); close(); draw(); toast(on ? 'In the wash' : 'Clean'); };
   $('#savep').onclick = savePiece;
   if ($('#delp')) $('#delp').onclick = () => { $('#delc').innerHTML = `<p class="sub" style="margin:10px 0 6px">Delete ${esc(p.name)} and its photo? This can’t be undone.</p><button class="big p" id="delok" type="button">Yes, delete it</button>`;
@@ -854,6 +866,7 @@ document.addEventListener('click', async e => {
   if (d.mode) { if (d.mode === 'photo' && !S.d.me) { toast('Add your photo in settings ⋯'); return; } S.mode = d.mode; return draw(); }
   if (d.add) return pieceSheet(null, d.add);
   if (d.piece) return pieceSheet(P(d.piece));
+  if (d.buy) return buySheet(P(d.buy));
   if (d.move) { const p = P(d.move); await post('piece', { ...p, sec: d.to }); await load(); draw(); return toast(p.name + ' is back in your closet'); }
   if (d.copy) { const t = listing(P(d.copy)); try { await navigator.clipboard.writeText(t); toast('Listing copied'); } catch (x) { toast('Couldn’t copy'); } return; }
   if (d.clean) { await post('wash', d.clean === 'all' ? { all: true } : { ids: [d.clean], on: false }); await load(); draw(); return toast(d.clean === 'all' ? 'All clean' : 'Clean'); }

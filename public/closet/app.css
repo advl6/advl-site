@@ -213,3 +213,5 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .kcs{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--soft,#6b6b5a)}.kcs input{flex:1;accent-color:var(--acc)}
 
 .big.warnb{border-color:#B0413E;color:#B0413E}
+
+.wcw{display:flex;flex-direction:column}.wcw .buyb{align-self:flex-end;margin:-4px 22px 14px 0}
