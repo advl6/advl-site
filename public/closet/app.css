@@ -199,3 +199,10 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 
 /* wear count on closet tiles (12/21) */
 .cell .wc{display:block;font:11px 'JetBrains Mono',monospace;color:var(--mut);margin-top:2px}
+
+/* how getting dressed felt */
+.fd{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px;border:1.5px solid var(--acc)}
+.fd.f3{background:var(--acc)}.fd.f2{background:linear-gradient(90deg,var(--acc) 50%,transparent 50%)}.fd.f1{border-style:dashed}.fd.f0{border-color:var(--line)}
+.acts.fl{margin-top:10px;align-items:center}
+.fs{margin:6px 22px 24px;padding:16px;border-radius:18px;background:var(--tile);border:1px solid var(--line)}
+.fdots{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin:12px 0 10px;justify-items:center}.fdots .fd{width:16px;height:16px;margin:0}

@@ -66,7 +66,7 @@ function schema(env) {
     `CREATE TABLE IF NOT EXISTS watch (id TEXT PRIMARY KEY, price REAL, was REAL, cur TEXT, low REAL, high REAL, stock TEXT, size_stock TEXT, ev TEXT, evt INTEGER, checked INTEGER, err TEXT)`,
     `CREATE TABLE IF NOT EXISTS hist (id TEXT, t INTEGER, price REAL)`,
     `CREATE TABLE IF NOT EXISTS wears (id TEXT, day TEXT, PRIMARY KEY (id, day))`
-  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN src TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN good INTEGER').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN via TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN washed TEXT').run().catch(() => {})).catch(e => { ready[u] = null; throw e; });
+  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE plan ADD COLUMN feel INTEGER').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN src TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN good INTEGER').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN via TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN washed TEXT').run().catch(() => {})).catch(e => { ready[u] = null; throw e; });
 }
 const kvGet = async (env, k) => (await env.DB.prepare('SELECT v FROM kv WHERE k=?').bind(k).first())?.v ?? null;
 const kvSet = (env, k, v) => env.DB.prepare('INSERT INTO kv (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').bind(k, v).run();
@@ -267,7 +267,7 @@ async function closet(request, env, url) {
     const wr = (await DB.prepare("SELECT w.id AS id, COUNT(*) AS total, SUM(CASE WHEN w.day > COALESCE(p.washed,'') THEN 1 ELSE 0 END) AS n FROM wears w LEFT JOIN pieces p ON p.id = w.id GROUP BY w.id").all()).results;
     const [p, w, o, pl, s, wa, hi] = await DB.batch([
       DB.prepare('SELECT * FROM pieces ORDER BY created DESC'), DB.prepare('SELECT * FROM wash'), DB.prepare('SELECT * FROM outfits ORDER BY created DESC'),
-      DB.prepare('SELECT * FROM plan WHERE day >= ? AND day <= ?').bind(day(Date.now(), -14), day(Date.now(), 21)), DB.prepare('SELECT COUNT(*) AS n FROM subs'),
+      DB.prepare('SELECT * FROM plan WHERE day >= ? AND day <= ?').bind(day(Date.now(), -35), day(Date.now(), 21)), DB.prepare('SELECT COUNT(*) AS n FROM subs'),
       DB.prepare('SELECT * FROM watch'), DB.prepare('SELECT id,t,price FROM hist WHERE t > ? ORDER BY t').bind(Date.now() - 120 * 864e5)]);
     const hist = {}; for (const r of hi.results) (hist[r.id] = hist[r.id] || []).push([r.t, r.price]);
     return J({ pieces: p.results, wash: w.results, outfits: o.results.map(x => ({ ...x, pieces: JSON.parse(x.pieces || '[]'), fit: JSON.parse(x.fit || '{}') })), plan: pl.results, subs: s.results[0].n, today: day(), me: await kvGet(env, 'me_photo'), prefs: await prefs(env), owner: !uid, name: uid ? ((await users(genv))[uid] || {}).name : 'advl', uid: uid || null, limits: uid ? await limits(genv) : null,
@@ -335,6 +335,12 @@ async function closet(request, env, url) {
     const b = await body(); if (!/^\d{4}-\d\d-\d\d$/.test(b.day || '')) return J({ error: 'day' }, 400);
     const ids = (b.pieces || []).map(String).slice(0, 20), q = [DB.prepare('INSERT INTO plan (day,outfit,worn) VALUES (?,?,?) ON CONFLICT(day) DO UPDATE SET worn=excluded.worn').bind(b.day, b.outfit || null, b.how || 'yes')];
     await DB.batch(q); await wore(env, ids, b.day, (b.how || 'yes') !== 'no'); return J({ ok: true });
+  }
+  /* how getting dressed felt (12/22, Ariana): 3 easy, 2 okay, 1 hard, 0 skipped; one per day, kept on the plan row */
+  if (path === 'feel' && M === 'POST') {
+    const b = await body(), v = Math.max(0, Math.min(3, parseInt(b.v, 10) || 0));
+    if (!/^\d{4}-\d\d-\d\d$/.test(b.day || '')) return J({ error: 'day' }, 400);
+    await DB.prepare('INSERT INTO plan (day,feel) VALUES (?,?) ON CONFLICT(day) DO UPDATE SET feel=excluded.feel').bind(b.day, v).run(); return J({ ok: true });
   }
   if (path === 'link' && M === 'POST') return J(await readLink((await body()).url));
   if ((m = /^watch\/([\w-]+)$/.exec(path)) && M === 'POST') {

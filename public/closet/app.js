@@ -157,7 +157,7 @@ const V = {
         <span class="acts">${S.out === 'sell' ? `<button class="sm p" data-copy="${p.id}">copy listing</button><a class="sm" href="https://www.depop.com/" target="_blank" rel="noopener">open Depop ↗</a>` : ''}<button class="sm" data-piece="${p.id}">edit</button><button class="sm" data-move="${p.id}" data-to="closet">keep it</button></span></span></div>`).join('')
         || `<p class="pad soft">Nothing to ${S.out} yet. Open a piece in your closet and move it here.</p>`;
     } else if (S.sec === 'wash') {
-      h += morningCard();
+      h += morningCard() + feelCard();
       const ws = S.d.wash.map(w => ({ w, p: P(w.id) })).filter(x => x.p);
       h += `<p class="cnt"><span>in the wash · ${ws.length}</span>${ws.length ? '<button class="lnk" data-clean="all">all clean ✓</button>' : ''}</p>`;
       h += ws.length ? ws.map(({ w, p }) => `<div class="row"><span class="ar">${pic(p)}</span><span class="tx"><b>${esc(p.name)}</b><br><span class="sub">worn ${esc(new Date(w.since + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }))}${(() => { const c = ((S.d.wears || {})[p.id] || {}).n; return c > 1 ? ' · ' + c + ' wears' : ''; })()}</span></span><button class="sm" data-clean="${p.id}">washed ✓</button></div>`).join('')
@@ -201,9 +201,28 @@ const V = {
         <span class="mini">${o ? o.pieces.map(id => pic(P(id))).join('') : '<span class="sub">+ plan an outfit</span>'}</span>
         <span class="f">${o ? `<span style="font-weight:600">${esc(o.name)}</span><br>` : ''}${f != null ? `<b>${f}°</b> <span class="sub">feels</span>` : ''}${cold ? '<br><span class="warn">add a layer</span>' : ''}</span></button>`;
     }
-    return h + '<p class="pad soft mono" style="font-size:12px">// feels-like is the coldest of the day at home</p>';
+    return h + '<p class="pad soft mono" style="font-size:12px">// feels-like is the coldest of the day at home</p>' + feelStrip();
   }
 };
+/* how did getting dressed feel? asked once a day after the check-in (12/22, Ariana); the plan tab shows the last 4 weeks */
+const FEEL = { 3: 'easy', 2: 'okay', 1: 'hard' };
+function feelCard() {
+  const y = dayStr(-1), pl = S.d.plan.find(x => x.day === y);
+  if (!pl || !/^(yes|other)$/.test(pl.worn || '') || pl.feel != null) return '';
+  return `<div class="mc"><span class="k">// yesterday · how did getting dressed feel?</span>
+    <div class="acts fl">${[3, 2, 1].map(v => `<button class="sm" data-feel="${v}"><i class="fd f${v}"></i>${FEEL[v]}</button>`).join('')}<button class="lnk" data-feel="0">skip</button></div></div>`;
+}
+function feelStrip() {
+  let dots = '', n = { 3: 0, 2: 0, 1: 0 }, planned = 0;
+  for (let i = -27; i <= 0; i++) {
+    const ds = dayStr(i), pl = S.d.plan.find(x => x.day === ds), f = pl && pl.feel;
+    if (pl && pl.outfit) planned++;
+    if (f) n[f]++;
+    dots += `<i class="fd ${f ? 'f' + f : 'f0'}" title="${ds}${f ? ' · ' + FEEL[f] : ''}"></i>`;
+  }
+  return `<div class="fs"><span class="k">// how getting dressed felt · last 4 weeks</span><div class="fdots">${dots}</div>
+    <p class="sub">${[3, 2, 1].map(v => `<i class="fd f${v}"></i>${FEEL[v]} ${n[v]}`).join('&nbsp;&nbsp;')}&nbsp;&nbsp;·&nbsp;&nbsp;${planned} of 28 days planned</p></div>`;
+}
 function morningCard() {
   const y = dayStr(-1), pl = S.d.plan.find(x => x.day === y);
   if (pl && pl.worn) return '';
@@ -765,6 +784,7 @@ document.addEventListener('click', async e => {
   if (d.move) { const p = P(d.move); await post('piece', { ...p, sec: d.to }); await load(); draw(); return toast(p.name + ' is back in your closet'); }
   if (d.copy) { const t = listing(P(d.copy)); try { await navigator.clipboard.writeText(t); toast('Listing copied'); } catch (x) { toast('Couldn’t copy'); } return; }
   if (d.clean) { await post('wash', d.clean === 'all' ? { all: true } : { ids: [d.clean], on: false }); await load(); draw(); return toast(d.clean === 'all' ? 'All clean' : 'Clean'); }
+  if (d.feel != null) { await post('feel', { day: dayStr(-1), v: +d.feel }); await load(); draw(); return toast(+d.feel ? 'Noted' : 'Skipped'); }
   if (d.wore) {
     const y = dayStr(-1), pl = S.d.plan.find(x => x.day === y), o = pl && S.d.outfits.find(x => x.id === pl.outfit);
     if (d.wore === 'yes') { await post('wore', { day: y, outfit: o.id, how: 'yes', pieces: o.pieces.filter(id => P(id) && P(id).sec === 'closet') }); await load(); draw(); return toast('On the wash list'); }
