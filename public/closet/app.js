@@ -97,8 +97,8 @@ function pickPic(p, imgs, isNew) {
   $('#sheetIn').querySelectorAll('[data-u]').forEach(b => b.onclick = async () => {
     const u = imgs[+b.dataset.u]; $('#sheetIn').querySelectorAll('.op').forEach(x => x.classList.toggle('on', x === b)); $('#pmsg').textContent = 'Cutting it out…';
     try {
-      const r = await post('cutout', { id: p.id, url: u });
-      await api('piece', { method: 'POST', json: { ...S.d.pieces.find(x => x.id === p.id), photo: r.key, src: u } }); await ensureCut(r.key, r);
+      const r = await post('cutout', { id: p.id, url: u, keep: true });   // kept as is; cut it from the edit sheet if wanted
+      await api('piece', { method: 'POST', json: { ...S.d.pieces.find(x => x.id === p.id), photo: r.key, src: u } });
     } catch (e) { await post('setsrc', { id: p.id, url: u }).catch(() => {}); toast('The shop kept this picture, so it shows from the listing'); }
     await load(); draw(); close(); const q = S.d.pieces.find(x => x.id === p.id); if (isNew && q) pieceSheet(q);
   });
@@ -119,7 +119,7 @@ async function shared(raw) {
   try {
     const r = await post('share', d); await load(); draw();
     const p = S.d.pieces.find(x => x.id === r.id);
-    if (r.isNew) { toast('Added to your wishlist' + (r.price ? ' · ' + money(r.price) : '')); if (p && p.photo) await ensureCut(p.photo, { cut: r.cut }); }
+    if (r.isNew) { toast('Added to your wishlist' + (r.price ? ' · ' + money(r.price) : '')); }
     else toast((p ? p.name : 'Piece') + (r.price ? ' · ' + money(r.price) : '') + ' · updated');
     if (p && (r.images || []).length > 1) return pickPic(p, r.images, r.isNew);
     if (p && r.isNew) pieceSheet(p);
@@ -328,6 +328,7 @@ function pieceSheet(p, sec) {
   const s = draft.sec;
   sheet(`<h2>// ${p ? 'edit piece' : s === 'wish' ? 'add to wishlist' : 'add a piece'}</h2>
     <div class="prev" id="prev">${draft.photo ? pic(draft) : draft._img ? `<img class="ph" src="${esc(draft._img)}" alt="">` : '<span class="sub">no photo yet</span>'}</div>
+    ${p && (p.sec === 'closet' || p.photo) ? `<div class="acts" style="margin-bottom:10px">${p.sec === 'closet' ? `<button class="sm" id="towash" type="button">${inWash(p.id) ? 'washed ✓' : 'put in the wash'}</button>` : ''}${p.photo && partsFor(p) ? '<button class="sm" id="isonow" type="button">keep just the piece</button>' : ''}${p.photo ? '<button class="sm" id="recutnow" type="button">take the background away</button><button class="sm" id="revert" type="button">original picture</button>' : ''}</div><p class="sub" id="isomsg"></p>` : ''}
     <label class="fld"><span>${s === 'wish' ? 'shop link' : 'link to the listing, or to the picture itself'}</span><input id="url" type="url" inputmode="url" placeholder="https://" value="${esc(draft.url || '')}"></label><button class="sm" id="readlink" type="button">use this link</button><p class="err" id="lerr"></p>
     <div class="acts" style="margin:0 0 12px"><label class="sm p" style="display:inline-flex;align-items:center">${draft.photo || draft._blob ? 'change photo' : '+ photo'}<input id="file" type="file" accept="image/*" hidden></label><button class="sm" id="paste" type="button">paste a cut-out</button>${s !== 'wish' ? '<button class="sm" id="desc" type="button">describe it</button>' : ''}</div>
     <div id="descp" hidden><label class="fld"><span>what is it?</span><textarea id="dtext" placeholder="black wool midi skirt, A-line, side slit, small gold button at the waist"></textarea></label>
@@ -348,7 +349,7 @@ function pieceSheet(p, sec) {
     ${s === 'wish' ? `<label class="fld"><span>your size (stock alerts follow this size)</span><input id="wsize" value="${esc(draft.size || '')}" placeholder="M, 38, 27…" autocapitalize="characters"></label>` : ''}
     <div class="two"><label class="fld"><span>${s === 'wish' ? 'shop' : 'brand'}</span><input id="shop" value="${esc(draft.shop || '')}"></label><label class="fld"><span>price</span><input id="price" inputmode="decimal" value="${esc(draft.price || '')}"></label></div>
     <label class="fld"><span>note</span><textarea id="note" placeholder="${s === 'archive' ? 'why you’re keeping it' : s === 'out' ? 'description for the listing' : ''}">${esc(draft.note && !/^https:/.test(draft.note) ? draft.note : '')}</textarea></label>
-    ${p && (p.sec === 'closet' || p.photo) ? `<div class="acts" style="margin-bottom:10px">${p.sec === 'closet' ? `<button class="sm" id="towash" type="button">${inWash(p.id) ? 'washed ✓' : 'put in the wash'}</button>` : ''}${p.photo && partsFor(p) ? '<button class="sm" id="isonow" type="button">keep just the piece</button>' : ''}${p.photo ? '<button class="sm" id="recutnow" type="button">take the background away</button><button class="sm" id="revert" type="button">original picture</button>' : ''}</div><p class="sub" id="isomsg"></p>` : ''}
+
     <button class="big p" id="savep" type="button">Save</button>
     ${p ? '<button class="big" id="delp" type="button">Delete piece</button><div id="delc"></div>' : ''}<p class="err" id="perr"></p>`);
   $('#sec').onchange = e => { $('#outf').hidden = e.target.value !== 'out'; };
