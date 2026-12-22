@@ -250,13 +250,18 @@ async function closet(request, env, url) {
     await DB.batch(['pieces', 'wash', 'watch', 'hist'].map(t => DB.prepare(`DELETE FROM ${t} WHERE id=?`).bind(m[1])));
     return J({ ok: true });
   }
+  if ((m = /^situ\/([\w-]+)$/.exec(path)) && M === 'GET') {   // the in situ picture (12/21, Ariana): the original kept at o/, else the photo itself
+    const o = await env.PHOTOS.get('o/' + m[1]) || await env.PHOTOS.get('p/' + m[1]); if (!o) return new Response('not found', { status: 404 });
+    return new Response(o.body, { headers: { 'content-type': o.httpMetadata?.contentType || 'image/jpeg', 'cache-control': 'private, no-cache' } });
+  }
   if ((m = /^photo\/([\w-]+)$/.exec(path))) {
     const key = 'p/' + m[1];
     if (M === 'PUT') {
       const type = request.headers.get('content-type') || '';
       if (!/^image\/(png|jpeg|webp|heic)$/.test(type)) return J({ error: 'type' }, 415);
       const buf = await request.arrayBuffer(); if (buf.byteLength > 12e6) return J({ error: 'big' }, 413);
-      if (!(await env.PHOTOS.head('o/' + m[1]))) { const was = await env.PHOTOS.get(key); if (was) await env.PHOTOS.put('o/' + m[1], await was.arrayBuffer(), { httpMetadata: was.httpMetadata }); }  // first replacement: keep the original
+      if (request.headers.get('x-new') === '1') await env.PHOTOS.put('o/' + m[1], buf, { httpMetadata: { contentType: type } });   // a new photo from her is the new in situ picture
+      else if (!(await env.PHOTOS.head('o/' + m[1]))) { const was = await env.PHOTOS.get(key); if (was) await env.PHOTOS.put('o/' + m[1], await was.arrayBuffer(), { httpMetadata: was.httpMetadata }); }  // first replacement: keep the original
       await env.PHOTOS.put(key, buf, { httpMetadata: { contentType: type } });
       return J({ key });
     }
@@ -323,7 +328,7 @@ async function closet(request, env, url) {
   if (path === 'recut' && M === 'POST') {   // a picture already saved (pasted or uploaded): take its background away
     if (!(await spend(genv, env, 'cut'))) return J({ error: 'limit', detail: 'today’s limit is reached; it resets at midnight' }, 429);
     const key = String((await body()).key || ''); if (!/^p\/[\w-]+$/.test(key)) return J({ error: 'key' }, 400);
-    const o = await env.PHOTOS.get(key); if (!o) return J({ error: 'missing' }, 404);
+    const o = await env.PHOTOS.get('o/' + key.slice(2)) || await env.PHOTOS.get(key); if (!o) return J({ error: 'missing' }, 404);   // always cut from the in situ original
     return J(await keepCut(env, key, await o.arrayBuffer(), o.httpMetadata?.contentType || 'image/jpeg'));
   }
   if (path === 'spell' && M === 'POST') {   // read her words first: fix typos, name the garment, its category, colour and shape, and spell out the cut for the drawings
@@ -459,7 +464,7 @@ const CAT_WORDS = [['bottoms', /\b(jeans?|pants?|trousers?|skirts?|shorts|leggin
   ['shoes', /\b(shoes?|boots?|sneakers?|heels?|loafers?|sandals?|flats|mules?|trainers?)\b/i], ['bags', /\b(bag|tote|clutch|purse|backpack|pouch)\b/i],
   ['accessories', /\b(glasses|sunglasses|eyewear|hat|cap|visor|beanie|scarf|belt|necklace|earrings?|ring|bracelet|watch|gloves?|socks)\b/i], ['tops', /\b(top|tee|t-shirt|shirt|blouse|tank|sweater|cardigan|knit|hoodie|sweatshirt|polo|cami)\b/i]];
 const catOf = s => (CAT_WORDS.find(([, re]) => re.test(s)) || ['tops'])[0];
-async function share(env, b) {   // shared pictures are kept as the shop's picture (Ariana 12/21: the cut-out took too much); the edit sheet's take the background away cuts on request
+async function share(env, b) {   // the shop's picture is kept as the in situ photo (o/) and a background-only cut-out becomes the piece's photo (Ariana 12/21)
   let u; try { u = new URL(String(b.url || '')); } catch (e) { return { error: 'url' }; }
   if (u.protocol !== 'https:') return { error: 'url' };
   const base = u.origin + u.pathname.replace(/\/$/, ''), DB = env.DB;
@@ -472,7 +477,7 @@ async function share(env, b) {   // shared pictures are kept as the shop's pictu
   const key = x => { try { const v = new URL(x); return v.origin + v.pathname.replace(/\/$/, ''); } catch (e) { return ''; } };   // D1 refuses long LIKE patterns: match in code
   let p = (await DB.prepare("SELECT * FROM pieces WHERE url IS NOT NULL AND url != '' ORDER BY created DESC").all()).results.find(r => r.url === u.toString() || key(r.url) === base) || null;
   if (p && !p.photo && /^https:/.test(b.image || '')) {   // a piece with no picture yet: try again, else remember the listing's
-    const pic = b.noCut ? null : await cutTo(env, p.id, b.image, true).catch(() => null);
+    const pic = b.noCut ? null : await cutTo(env, p.id, b.image, false).catch(() => null);
     if (pic && pic.key && !pic.error) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, p.id).run(); else await DB.prepare('UPDATE pieces SET src=? WHERE id=?').bind(b.image, p.id).run();
   }
   if (p) { const w = x.price != null || x.stock ? await checkOne(env, p, true, x).catch(e => ({ err: String(e.message || e) })) : null; return { id: p.id, name: p.name, isNew: false, price: x.price, watch: w, images }; }
@@ -480,7 +485,7 @@ async function share(env, b) {   // shared pictures are kept as the shop's pictu
   await DB.prepare('INSERT INTO pieces (id,name,cat,sec,kind,shop,price,url,created) VALUES (?,?,?,?,?,?,?,?,?)')
     .bind(id, name, catOf(name + ' ' + (b.kind || '')), sec, 'sell', c.shop || null, x.price != null ? money(x.price, x.cur) : null, u.toString(), Date.now()).run();
   let pic = null;
-  if (/^https:/.test(b.image || '') && !b.noCut) { pic = await cutTo(env, id, b.image, true).catch(() => null); if (pic && pic.key && !pic.error) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, id).run();
+  if (/^https:/.test(b.image || '') && !b.noCut) { pic = await cutTo(env, id, b.image, false).catch(() => null); if (pic && pic.key && !pic.error) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(pic.key, id).run();
     else await DB.prepare('UPDATE pieces SET src=? WHERE id=?').bind(b.image, id).run(); }   // the shop wouldn't hand the picture to the server: the app shows it from the listing
   p = await DB.prepare('SELECT * FROM pieces WHERE id=?').bind(id).first();
   if (sec === 'wish' && (x.price != null || x.stock)) await checkOne(env, p, false, x).catch(() => {});

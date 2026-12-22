@@ -185,3 +185,14 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .mini{flex:none;border:1px solid var(--line);border-radius:999px;padding:6px 11px;font-size:13px;min-height:32px}
 .lim{display:flex;justify-content:space-between;align-items:center;background:var(--tile);border-radius:16px;padding:9px 12px;margin-bottom:8px;font-size:15px}
 .lim .st{display:flex;gap:10px;align-items:center}
+
+/* two pictures per piece (12/21): cut-out and in situ, swiped */
+.car2{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;border-radius:18px;scrollbar-width:none;margin-bottom:6px}
+.car2::-webkit-scrollbar{display:none}
+.car2 .sl{flex:0 0 100%;scroll-snap-align:center;position:relative}
+.car2 .prev{height:260px;margin-bottom:0}
+.car2 .prev .ph{max-height:250px}
+.car2 .prev.situ .ph{width:100%;height:100%;max-height:none;object-fit:cover}
+.chip2{position:absolute;left:10px;top:10px;z-index:1;font:12px 'JetBrains Mono',monospace;background:color-mix(in srgb,var(--bg) 80%,transparent);color:var(--ink);border-radius:99px;padding:3px 9px}
+.dots2{display:flex;gap:7px;justify-content:center;margin:4px 0 10px}.dots2 i{width:7px;height:7px;border-radius:50%;background:color-mix(in srgb,var(--ink) 22%,transparent)}.dots2 i.on{background:var(--acc)}
+.pa{display:contents}.pa[hidden]{display:none}
