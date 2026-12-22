@@ -63,8 +63,9 @@ function schema(env) {
     `CREATE TABLE IF NOT EXISTS plan (day TEXT PRIMARY KEY, outfit TEXT, worn TEXT)`,
     `CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, sub TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS watch (id TEXT PRIMARY KEY, price REAL, was REAL, cur TEXT, low REAL, high REAL, stock TEXT, size_stock TEXT, ev TEXT, evt INTEGER, checked INTEGER, err TEXT)`,
-    `CREATE TABLE IF NOT EXISTS hist (id TEXT, t INTEGER, price REAL)`
-  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN src TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN good INTEGER').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN via TEXT').run().catch(() => {})).catch(e => { ready[u] = null; throw e; });
+    `CREATE TABLE IF NOT EXISTS hist (id TEXT, t INTEGER, price REAL)`,
+    `CREATE TABLE IF NOT EXISTS wears (id TEXT, day TEXT, PRIMARY KEY (id, day))`
+  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN src TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN good INTEGER').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN via TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN washed TEXT').run().catch(() => {})).catch(e => { ready[u] = null; throw e; });
 }
 const kvGet = async (env, k) => (await env.DB.prepare('SELECT v FROM kv WHERE k=?').bind(k).first())?.v ?? null;
 const kvSet = (env, k, v) => env.DB.prepare('INSERT INTO kv (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').bind(k, v).run();
@@ -73,8 +74,41 @@ const kvSet = (env, k, v) => env.DB.prepare('INSERT INTO kv (k,v) VALUES (?,?) O
    Ariana's closet is the original tables and photo keys, unchanged (uid ''). Each friend's closet gets its own tables (u_<uid>_pieces …) and photo keys (u/<uid>/…):
    scope() hands every function an env whose DB and PHOTOS quietly use that closet's tables and keys, so the rest of the code stays as it was.
    Sign-in, invite codes, the friends list and limits live in Ariana's kv (the base env). */
-const TABLES = /\b(FROM|INTO|UPDATE|JOIN|TABLE IF NOT EXISTS|TABLE)\s+(kv|pieces|wash|outfits|plan|subs|watch|hist)\b/g;
-const QUAL = /\b(pieces|wash|outfits|plan|watch|hist)\.(?=[a-z_])/g;   // table-qualified columns (pieces.src)
+/* wear rules (12/21, Ariana): when an outfit is marked worn, each piece counts a wear; it goes to the wash once it reaches its number of wears
+   since it was last washed. Shoes, bags and accessories never go; outerwear after 3 wears, or after 1 on a day above 67°F; jeans and trousers after 3; everything else after 1. */
+function washAfter(p, hot) {
+  const c = p.cat || '', n = (p.name || '') + ' ' + (p.kind || '');
+  if (c === 'shoes' || c === 'bags' || c === 'accessories') return 0;   // shoes, bags and accessories never go to the wash
+  if (c === 'outer') return hot ? 1 : 3;
+  if (c === 'bottoms' && /\b(jeans?|denim|trousers?|pants|slacks)\b/i.test(n)) return 3;
+  return 1;
+}
+async function dayMax(env, d) {   // the day's high in San Francisco (°F), from Open-Meteo, kept per day
+  const k = 'tmax:' + d, have = await kvGet(env, k); if (have != null && have !== '') return +have;
+  try {
+    const j = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=37.79&longitude=-122.42&daily=temperature_2m_max&temperature_unit=fahrenheit&timezone=America%2FLos_Angeles&past_days=14&forecast_days=2`)).json();
+    const i = (j.daily && j.daily.time || []).indexOf(d); if (i < 0) return null;
+    const t = j.daily.temperature_2m_max[i]; if (t != null && d < day()) await kvSet(env, k, String(t)); return t;
+  } catch (e) { return null; }
+}
+async function wore(env, ids, d, yes) {   // record (or undo) a day's wear for these pieces and apply the wash rules
+  const DB = env.DB; if (!ids.length) return;
+  if (!yes) { await DB.batch(ids.flatMap(id => [DB.prepare('DELETE FROM wears WHERE id=? AND day=?').bind(id, d), DB.prepare('DELETE FROM wash WHERE id=? AND since=?').bind(id, d)])); return; }
+  await DB.batch(ids.map(id => DB.prepare('INSERT OR IGNORE INTO wears (id,day) VALUES (?,?)').bind(id, d)));
+  const ps = (await DB.prepare(`SELECT p.id, p.cat, p.name, p.kind, (SELECT COUNT(*) FROM wears w WHERE w.id=p.id AND w.day > COALESCE(p.washed,'')) AS n FROM pieces p WHERE p.id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all()).results;
+  let hot = null; if (ps.some(p => p.cat === 'outer')) { const t = await dayMax(env, d); hot = t != null && t > 67; }
+  const q = ps.filter(p => { const k = washAfter(p, hot); return k && p.n >= k; }).map(p => DB.prepare('INSERT OR IGNORE INTO wash (id,since) VALUES (?,?)').bind(p.id, d));
+  if (q.length) await DB.batch(q);
+}
+async function wearsOnce(env) {   // first run: count past wears from the plan's worn days
+  if (await kvGet(env, 'wears1')) return;
+  const rows = (await env.DB.prepare("SELECT plan.day AS day, outfits.pieces AS pieces FROM plan JOIN outfits ON outfits.id = plan.outfit WHERE plan.worn = 'yes'").all()).results;
+  const q = []; for (const r of rows) for (const id of JSON.parse(r.pieces || '[]')) q.push(env.DB.prepare('INSERT OR IGNORE INTO wears (id,day) VALUES (?,?)').bind(id, r.day));
+  for (let i = 0; i < q.length; i += 50) await env.DB.batch(q.slice(i, i + 50));
+  await kvSet(env, 'wears1', '1');
+}
+const TABLES = /\b(FROM|INTO|UPDATE|JOIN|TABLE IF NOT EXISTS|TABLE)\s+(kv|pieces|wash|outfits|plan|subs|watch|hist|wears)\b/g;
+const QUAL = /\b(pieces|wash|outfits|plan|watch|hist|wears)\.(?=[a-z_])/g;   // table-qualified columns (pieces.src)
 function scope(env, uid) {
   if (!uid) return env;
   const pre = 'u_' + uid + '_', kp = 'u/' + uid + '/', R = env.PHOTOS, D = env.DB;
@@ -94,7 +128,7 @@ async function spend(genv, env, kind) {
 }
 async function dropCloset(env, uid) {   // closing a friend's closet removes its tables and photos
   const pre = 'u_' + uid + '_';
-  for (const t of ['kv', 'pieces', 'wash', 'outfits', 'plan', 'subs', 'watch', 'hist']) await env.DB.prepare(`DROP TABLE IF EXISTS ${pre}${t}`).run().catch(() => {});
+  for (const t of ['kv', 'pieces', 'wash', 'outfits', 'plan', 'subs', 'watch', 'hist', 'wears']) await env.DB.prepare(`DROP TABLE IF EXISTS ${pre}${t}`).run().catch(() => {});
   let cur; do { const l = await env.PHOTOS.list({ prefix: 'u/' + uid + '/', cursor: cur }); if (l.objects.length) await env.PHOTOS.delete(l.objects.map(o => o.key)); cur = l.truncated ? l.cursor : null; } while (cur);
 }
 
@@ -228,13 +262,15 @@ async function closet(request, env, url) {
   await tidyOnce(env).catch(() => {});
 
   if (path === 'all') {
+    await wearsOnce(env).catch(() => {});
+    const wr = (await DB.prepare("SELECT w.id AS id, COUNT(*) AS total, SUM(CASE WHEN w.day > COALESCE(p.washed,'') THEN 1 ELSE 0 END) AS n FROM wears w LEFT JOIN pieces p ON p.id = w.id GROUP BY w.id").all()).results;
     const [p, w, o, pl, s, wa, hi] = await DB.batch([
       DB.prepare('SELECT * FROM pieces ORDER BY created DESC'), DB.prepare('SELECT * FROM wash'), DB.prepare('SELECT * FROM outfits ORDER BY created DESC'),
       DB.prepare('SELECT * FROM plan WHERE day >= ? AND day <= ?').bind(day(Date.now(), -14), day(Date.now(), 21)), DB.prepare('SELECT COUNT(*) AS n FROM subs'),
       DB.prepare('SELECT * FROM watch'), DB.prepare('SELECT id,t,price FROM hist WHERE t > ? ORDER BY t').bind(Date.now() - 120 * 864e5)]);
     const hist = {}; for (const r of hi.results) (hist[r.id] = hist[r.id] || []).push([r.t, r.price]);
     return J({ pieces: p.results, wash: w.results, outfits: o.results.map(x => ({ ...x, pieces: JSON.parse(x.pieces || '[]'), fit: JSON.parse(x.fit || '{}') })), plan: pl.results, subs: s.results[0].n, today: day(), me: await kvGet(env, 'me_photo'), prefs: await prefs(env), owner: !uid, name: uid ? ((await users(genv))[uid] || {}).name : 'advl', uid: uid || null, limits: uid ? await limits(genv) : null,
-      watch: Object.fromEntries(wa.results.map(r => [r.id, r])), hist, fx: await fxRates(genv).catch(() => null) });
+      watch: Object.fromEntries(wa.results.map(r => [r.id, r])), hist, wears: Object.fromEntries(wr.map(r => [r.id, { n: r.n, total: r.total }])), fx: await fxRates(genv).catch(() => null) });
   }
   if (path === 'piece' && M === 'POST') {
     const b = await body(), id = b.id || rid(9), f = ['name', 'cat', 'sec', 'kind', 'note', 'color', 'photo', 'shop', 'price', 'url', 'size', 'src'].map(k => b[k] == null ? null : String(b[k]).slice(0, k === 'note' ? 2000 : 600));
@@ -275,7 +311,8 @@ async function closet(request, env, url) {
   if (path === 'me' + '-photo' && M === 'POST') { const b = await body(); await kvSet(env, 'me_photo', b.key || ''); return J({ ok: true }); }
   if (path === 'wash' && M === 'POST') {
     const b = await body(), ids = (b.ids || []).map(String).slice(0, 60), t = day();
-    await DB.batch(b.all ? [DB.prepare('DELETE FROM wash')] : ids.map(id => b.on ? DB.prepare('INSERT OR IGNORE INTO wash (id,since) VALUES (?,?)').bind(id, t) : DB.prepare('DELETE FROM wash WHERE id=?').bind(id)));
+    await DB.batch(b.all ? [DB.prepare('UPDATE pieces SET washed=? WHERE id IN (SELECT id FROM wash)').bind(t), DB.prepare('DELETE FROM wash')]
+      : ids.flatMap(id => b.on ? [DB.prepare('INSERT OR IGNORE INTO wash (id,since) VALUES (?,?)').bind(id, t)] : [DB.prepare('DELETE FROM wash WHERE id=?').bind(id), DB.prepare('UPDATE pieces SET washed=? WHERE id=?').bind(t, id)]));   // washed: wear counts start again
     return J({ ok: true });
   }
   if (path === 'outfit' && M === 'POST') {
@@ -296,8 +333,7 @@ async function closet(request, env, url) {
   if (path === 'wore' && M === 'POST') {
     const b = await body(); if (!/^\d{4}-\d\d-\d\d$/.test(b.day || '')) return J({ error: 'day' }, 400);
     const ids = (b.pieces || []).map(String).slice(0, 20), q = [DB.prepare('INSERT INTO plan (day,outfit,worn) VALUES (?,?,?) ON CONFLICT(day) DO UPDATE SET worn=excluded.worn').bind(b.day, b.outfit || null, b.how || 'yes')];
-    for (const id of ids) q.push(DB.prepare('INSERT OR IGNORE INTO wash (id,since) VALUES (?,?)').bind(id, b.day));
-    await DB.batch(q); return J({ ok: true });
+    await DB.batch(q); await wore(env, ids, b.day, (b.how || 'yes') !== 'no'); return J({ ok: true });
   }
   if (path === 'link' && M === 'POST') return J(await readLink((await body()).url));
   if ((m = /^watch\/([\w-]+)$/.exec(path)) && M === 'POST') {
@@ -755,8 +791,7 @@ async function feed(request, env, path, M, body) {
     const b = await body(), how = b.how === 'no' ? 'no' : 'yes';
     if (!o) return J({ error: 'no outfit' }, 404);
     const q = [DB.prepare('UPDATE plan SET worn=? WHERE day=?').bind(how, today)];
-    for (const id of ids.slice(0, 20)) q.push(how === 'yes' ? DB.prepare('INSERT OR IGNORE INTO wash (id,since) VALUES (?,?)').bind(id, today) : DB.prepare('DELETE FROM wash WHERE id=? AND since=?').bind(id, today));
-    await DB.batch(q); return J({ ok: true, worn: how });
+    await DB.batch(q); await wore(env, ids.slice(0, 20), today, how === 'yes'); return J({ ok: true, worn: how });
   }
   if (path !== 'feed' || M !== 'GET') return J({ error: 'no' }, 404);
   const pieces = ids.length ? (await DB.prepare(`SELECT id,name,cat,photo FROM pieces WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all()).results : [];

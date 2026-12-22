@@ -196,3 +196,6 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .chip2{position:absolute;left:10px;top:10px;z-index:1;font:12px 'JetBrains Mono',monospace;background:color-mix(in srgb,var(--bg) 80%,transparent);color:var(--ink);border-radius:99px;padding:3px 9px}
 .dots2{display:flex;gap:7px;justify-content:center;margin:4px 0 10px}.dots2 i{width:7px;height:7px;border-radius:50%;background:color-mix(in srgb,var(--ink) 22%,transparent)}.dots2 i.on{background:var(--acc)}
 .pa{display:contents}.pa[hidden]{display:none}
+
+/* wear count on closet tiles (12/21) */
+.cell .wc{display:block;font:11px 'JetBrains Mono',monospace;color:var(--mut);margin-top:2px}

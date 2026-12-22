@@ -125,6 +125,9 @@ async function shared(raw) {
     if (p && r.isNew) pieceSheet(p);
   } catch (e) { toast('Couldn’t add it: ' + ((e.d && e.d.detail) || e.message || 'try again')); }
 }
+/* wear count (12/21, Ariana): wears since last washed, out of how many before it goes to the wash; shoes show their total */
+const washAfter = p => ['shoes', 'bags', 'accessories'].includes(p.cat) ? 0 : p.cat === 'outer' ? 3 : p.cat === 'bottoms' && /\b(jeans?|denim|trousers?|pants|slacks)\b/i.test((p.name || '') + ' ' + (p.kind || '')) ? 3 : 1;
+const wearLine = p => { const w = (S.d.wears || {})[p.id]; if (!w || !w.total) return ''; const k = washAfter(p); return k > 1 ? `worn ${w.n}/${k}` : k ? `worn ${w.total}×` : `worn ${w.total}×`; };
 function draw() {
   const t = S.tab === 'closet' ? (S.sec === 'closet' ? 'closet' : SECS.find(s => s[0] === S.sec)[1]) : S.tab === 'plan' ? 'plan · two weeks' : S.tab;
   $('#title').textContent = '// ' + t;
@@ -139,7 +142,7 @@ const V = {
       const list = all.filter(p => p.sec === 'closet' && (S.cat === 'all' || p.cat === S.cat));
       h += `<div class="cats">${['all', ...CATS].map(c => `<button class="${c === S.cat ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('')}</div>`;
       h += `<p class="cnt"><span>${list.length} ${list.length === 1 ? 'piece' : 'pieces'} · ${S.d.wash.length} in the wash</span></p>`;
-      h += list.length ? `<div class="grid">${list.map(p => `<button class="cell" data-piece="${p.id}">${inWash(p.id) ? drop : ''}<span class="art">${pic(p)}</span><span class="nm">${esc(p.name)}</span></button>`).join('')}</div>`
+      h += list.length ? `<div class="grid">${list.map(p => `<button class="cell" data-piece="${p.id}">${inWash(p.id) ? drop : ''}<span class="art">${pic(p)}</span><span class="nm">${esc(p.name)}</span>${wearLine(p) ? `<span class="wc">${wearLine(p)}</span>` : ''}</button>`).join('')}</div>`
         : `<div class="empty"><b>${S.cat === 'all' ? 'Your closet is empty' : 'No ' + S.cat + ' yet'}</b>Add your first piece with + add photos.</div>`;
       h += `<button class="fab" data-add="closet">+ add photos</button>`;
     } else if (S.sec === 'wish') {
@@ -157,7 +160,7 @@ const V = {
       h += morningCard();
       const ws = S.d.wash.map(w => ({ w, p: P(w.id) })).filter(x => x.p);
       h += `<p class="cnt"><span>in the wash · ${ws.length}</span>${ws.length ? '<button class="lnk" data-clean="all">all clean ✓</button>' : ''}</p>`;
-      h += ws.length ? ws.map(({ w, p }) => `<div class="row"><span class="ar">${pic(p)}</span><span class="tx"><b>${esc(p.name)}</b><br><span class="sub">worn ${esc(new Date(w.since + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }))}</span></span><button class="sm" data-clean="${p.id}">washed ✓</button></div>`).join('')
+      h += ws.length ? ws.map(({ w, p }) => `<div class="row"><span class="ar">${pic(p)}</span><span class="tx"><b>${esc(p.name)}</b><br><span class="sub">worn ${esc(new Date(w.since + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }))}${(() => { const c = ((S.d.wears || {})[p.id] || {}).n; return c > 1 ? ' · ' + c + ' wears' : ''; })()}</span></span><button class="sm" data-clean="${p.id}">washed ✓</button></div>`).join('')
         : '<p class="pad soft">Everything is clean.</p>';
     } else {
       const list = all.filter(p => p.sec === 'archive');
