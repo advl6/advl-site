@@ -64,7 +64,7 @@ function schema(env) {
     `CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, sub TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS watch (id TEXT PRIMARY KEY, price REAL, was REAL, cur TEXT, low REAL, high REAL, stock TEXT, size_stock TEXT, ev TEXT, evt INTEGER, checked INTEGER, err TEXT)`,
     `CREATE TABLE IF NOT EXISTS hist (id TEXT, t INTEGER, price REAL)`
-  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN src TEXT').run().catch(() => {})).catch(e => { ready[u] = null; throw e; });
+  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN src TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN good INTEGER').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN via TEXT').run().catch(() => {})).catch(e => { ready[u] = null; throw e; });
 }
 const kvGet = async (env, k) => (await env.DB.prepare('SELECT v FROM kv WHERE k=?').bind(k).first())?.v ?? null;
 const kvSet = (env, k, v) => env.DB.prepare('INSERT INTO kv (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').bind(k, v).run();
@@ -568,6 +568,23 @@ const AV = a => { a = String(a || '').toLowerCase(); if (!a) return null; return
 const sizeIs = (label, size) => { if (!size) return false; const z = String(size).trim().toLowerCase(); return String(label || '').toLowerCase().split(/\s*[\/|,\-–]\s*|\s+/).some(x => x === z) || String(label || '').trim().toLowerCase() === z; };
 async function inspect(raw, size) {
   const u = new URL(raw), out = { price: null, was: null, cur: null, stock: null, size_stock: null };
+  // Shopify shops publish each product at <product>.js, which is often left open when the page itself blocks; try it first (12/21, Ariana)
+  if (/\/products\/[^/]+/.test(u.pathname)) {
+    try {
+      const jr = await fetch(u.origin + u.pathname.replace(/\/$/, '').replace(/\.js$/, '') + '.js', { headers: { 'user-agent': UA, accept: 'application/json' } });
+      if (jr.ok && /json|javascript/.test(jr.headers.get('content-type') || '')) {
+        const j = await jr.json(), vs = j.variants || [];
+        if (vs.length || j.price != null) {
+          const mine = vs.filter(v => sizeIs(v.title, size) || [v.option1, v.option2, v.option3].some(o => sizeIs(o, size)));
+          const pick = mine.find(v => v.available) || mine[0] || vs.find(v => v.available) || vs[0] || {};
+          out.price = (pick.price ?? j.price) / 100; const ca = pick.compare_at_price ?? j.compare_at_price; out.was = ca && ca > (pick.price ?? j.price) ? ca / 100 : null;
+          out.stock = j.available === false || (vs.length && !vs.some(v => v.available)) ? 'out' : 'in';
+          if (mine.length) out.size_stock = mine.some(v => v.available) ? 'in' : 'out';
+          return out;
+        }
+      }
+    } catch (e) {}
+  }
   let r; try { r = await fetch(u.toString(), { headers: { 'user-agent': UA, accept: 'text/html' }, redirect: 'follow' }); } catch (e) { return { ...out, err: 'fetch' }; }
   if (r.status === 404 || r.status === 410) return { ...out, stock: 'gone' };
   if (!r.ok) return { ...out, err: 'blocked ' + r.status };
@@ -629,10 +646,10 @@ async function checkOne(env, p, notify, given) {   // given: what the Share Shor
     }
   }
   const evText = ev.join(' · ') || null;
-  await DB.prepare(`INSERT INTO watch (id,price,was,cur,low,high,stock,size_stock,ev,evt,checked,err) VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL)
+  await DB.prepare(`INSERT INTO watch (id,price,was,cur,low,high,stock,size_stock,ev,evt,checked,err,good,via) VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL,?,?)
     ON CONFLICT(id) DO UPDATE SET price=excluded.price,was=excluded.was,cur=excluded.cur,low=excluded.low,high=excluded.high,stock=excluded.stock,size_stock=excluded.size_stock,
-    ev=COALESCE(excluded.ev,watch.ev),evt=COALESCE(excluded.evt,watch.evt),checked=excluded.checked,err=NULL`)
-    .bind(p.id, price, x.was, x.cur, low, high, x.stock, x.size_stock, evText, evText ? now : null, now).run();
+    ev=COALESCE(excluded.ev,watch.ev),evt=COALESCE(excluded.evt,watch.evt),checked=excluded.checked,err=NULL,good=excluded.good,via=excluded.via`)
+    .bind(p.id, price, x.was, x.cur, low, high, x.stock, x.size_stock, evText, evText ? now : null, now, now, given ? 'share' : 'check').run();   // good/via: when and how the price was last read (blocked checks keep them)
   if (price != null && (!prev || prev.price !== price)) await DB.prepare('INSERT INTO hist (id,t,price) VALUES (?,?,?)').bind(p.id, now, price).run();
   if (evText && notify) {
     const line = `${p.name}: ${evText}${p.shop ? ' at ' + p.shop : ''}`;
