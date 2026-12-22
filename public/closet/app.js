@@ -458,7 +458,7 @@ function dstyleHtml() { const d = dstyle(), row = (k, opts) => `<div class="pill
     <p class="dsl">wireframe colour</p><div class="sws">${['#E62CC0', '#CFF002', '#5F7300', '#262D14'].map(c => `<button type="button" class="swc${d.wire === c ? ' on' : ''}" style="background:${c}" data-ds="wire" data-v="${c}" aria-label="wireframe colour ${c}"></button>`).join('')}</div>
     <p class="dsl">render light</p>${row('light', [['studio', 'soft studio'], ['daylight', 'warm daylight']])}
     <p class="dsl">check before showing</p>${row('check', [['true', 'on'], ['false', 'off']]).replace(/data-v="(true|false)"/g, 'data-v="$1"').replace(`pill" data-ds="check" data-v="${d.check}"`, `pill on" data-ds="check" data-v="${d.check}"`)}
-    <p class="sub" style="margin:2px 0 0">One garment, the right type and colour; redraws up to twice.</p><p class="sub" id="dsmsg" style="margin:4px 0 0"></p>`; }
+    <p class="sub" style="margin:2px 0 0">Looks for one garment of the right type and colour, and marks drawings that might be off.</p><p class="sub" id="dsmsg" style="margin:4px 0 0"></p>`; }
 function dstyleWire(root, after) {
   root.querySelectorAll('[data-ds]').forEach(b => b.onclick = async () => {
     const k = b.dataset.ds, v = k === 'check' ? b.dataset.v === 'true' : b.dataset.v, next = { ...dstyle(), [k]: v };
@@ -487,11 +487,11 @@ function descWire() {
 function descPick(sp) { const g = guessWords($('#dtext').value);
   const cat = draft._catPicked ? $('#cat').value : (sp.cat || g.cat || $('#cat').value);
   return { text: $('#dtext').value.trim(), spec: sp.spec || $('#dtext').value.trim(), type: sp.type || '', cat, colour: dsel.col || sp.colour || g.col || '', shape: dsel.shp || sp.shape || g.shp || '' }; }
-/* describe the item: three pictures from her words (sketch, wireframe, render), each cut out; she picks one */
+/* describe the item: one picture from her words in her last style (sketch, wireframe or render; the others on tap), cut out; she picks one */
 async function describe() {
   const text = $('#dtext').value.trim(); if (!text) { $('#dmsg').textContent = 'Write what the piece is first.'; return; }
   const styles = ['sketch', 'wireframe', 'render'];
-  $('#dgo').disabled = true; $('#dmsg').textContent = dstyle().check ? 'Drawing and checking… about 20 seconds.' : 'Looking and drawing… about 15 seconds.'; $('#ddrawn').hidden = false;
+  $('#dgo').disabled = true; $('#dmsg').textContent = 'Drawing… about 10 seconds.'; $('#ddrawn').hidden = false;
   const pick = (b, key, html) => { document.querySelectorAll('#dopts .op, #drefs .op').forEach(x => x.classList.toggle('on', x === b)); draft.photo = key; delete draft._blob; draft._img = null;
     $('#prev').innerHTML = html; if (!$('#name').value) $('#name').value = text.split(',')[0].slice(0, 60); };
   // photos from the web, if the search key is set: tap one to cut it out and use it
@@ -510,22 +510,30 @@ async function describe() {
   }).catch(() => {});
   let sp = { spec: text }; try { sp = await post('spell', { text }); } catch (e) {}
   const g = descPick(sp); if (g.cat && !draft._catPicked && $('#cat')) { $('#cat').value = g.cat; draft.cat = g.cat; }
-  $('#dopts').innerHTML = styles.map(st => `<button class="op" type="button" data-st="${st}" disabled><span class="bx"><span class="spin"></span></span>${st}</button>`).join('');
+  /* lighter (12/21, Ariana): only one style is drawn per tap (the one she last chose, else render); the others draw when tapped */
+  let first = 'render'; try { first = localStorage.getItem('advl-closet-dkind') || 'render'; } catch (e) {}
+  if (!styles.includes(first)) first = 'render';
+  $('#dopts').innerHTML = styles.map(st => `<button class="op" type="button" data-st="${st}"><span class="bx">${st === first ? '<span class="spin"></span>' : '<span class="sub">tap to draw</span>'}</span>${st}</button>`).join('');
   draft._gen = draft._gen || []; const why = []; let quota = 0;
-  await Promise.all(styles.map(async st => {
-    const b = $(`#dopts [data-st="${st}"]`);
+  const drawOne = async st => {
+    const b = $(`#dopts [data-st="${st}"]`); b.disabled = true; b.onclick = null; b.querySelector('.bx').innerHTML = '<span class="spin"></span>';
     try { const r = await post('describe', { ...g, style: st, dstyle: dstyle() }); await ensureCut(r.key, r); draft._gen.push(r.key);
       b.dataset.key = r.key; b.disabled = false; b.querySelector('.bx').innerHTML = `<img class="ph" src="/api/closet/photo/${esc(r.key.slice(2))}?v=${Date.now()}" alt="${st} of ${esc(text)}">`;
-      b.insertAdjacentHTML('beforeend', r.checked === true ? `<span class="ck2">${r.tries > 1 ? 'redrawn, ' : ''}checked ✓</span>` : r.checked === false ? '<span class="ck2 no">best of 3</span>' : '');
-      b.onclick = () => pick(b, r.key, b.querySelector('.bx').innerHTML);
-    } catch (e) { if (e.d && e.d.error === 'quota') quota = e.d.reset || 1; why.push(e.status ? e.status + ' ' + (e.message || '') + (e.d && e.d.detail ? ': ' + e.d.detail : '') : String(e.message || e)); b.querySelector('.bx').innerHTML = '<span class="sub">didn’t work</span>'; }
-  }));
+      b.insertAdjacentHTML('beforeend', r.checked === true ? '<span class="ck2">checked ✓</span>' : r.checked === false ? '<span class="ck2 no">might be off</span>' : '');
+      b.onclick = () => { pick(b, r.key, b.querySelector('.bx').innerHTML); try { localStorage.setItem('advl-closet-dkind', st); } catch (e) {} };
+      return true;
+    } catch (e) { if (e.d && e.d.error === 'quota') quota = e.d.reset || 1; why.push(e.status ? e.status + ' ' + (e.message || '') + (e.d && e.d.detail ? ': ' + e.d.detail : '') : String(e.message || e));
+      b.disabled = false; b.querySelector('.bx').innerHTML = '<span class="sub">didn’t work · tap to retry</span>'; b.onclick = () => drawOne(st).then(note); return false; }
+  };
+  const note = () => { const back = quota > 1 ? new Date(quota).toLocaleTimeString([], { hour: 'numeric', minute: new Date(quota).getMinutes() ? '2-digit' : undefined }) : '';
+    $('#dmsg').textContent = $('#dopts [data-key]') ? 'Tap the one you want. It’s saved as a cut-out PNG. Tap another style to draw it too.'
+      : quota ? 'Today’s drawings are used up. They come back' + (back ? ' at ' + back : ' tomorrow') + '.'
+      : 'Couldn’t draw it right now. Try again in a minute.' + (why.length ? ' (' + why[why.length - 1] + ')' : ''); };
+  styles.filter(st => st !== first).forEach(st => { $(`#dopts [data-st="${st}"]`).onclick = () => { $('#dmsg').textContent = 'Drawing…'; drawOne(st).then(note); }; });
+  await drawOne(first);
   await web;
   $('#dgo').disabled = false; $('#dgo').textContent = 'make new ones';
-  const back = quota > 1 ? new Date(quota).toLocaleTimeString([], { hour: 'numeric', minute: new Date(quota).getMinutes() ? '2-digit' : undefined }) : '';
-  $('#dmsg').textContent = $('#dopts [data-key]') ? 'Tap the one you want. It’s saved as a cut-out PNG.'
-    : quota ? 'Today’s drawings are used up. They come back' + (back ? ' at ' + back : ' tomorrow') + '.'
-    : 'Couldn’t draw it right now. Try again in a minute.' + (why.length ? ' (' + why[0] + ')' : '');
+  note();
 }
 function chooser(title, list, multi, done, current = []) {
   const sel = new Set(current);

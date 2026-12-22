@@ -357,7 +357,7 @@ async function closet(request, env, url) {
     if (!env.AI) return J({ error: 'ai', detail: 'the AI binding is missing' }, 503);
     const st = dstyleOf(b.dstyle || (await prefs(env)).dstyle), check = b.check == null ? st.check : !!b.check;
     let jpg = null, mime = 'image/jpeg', tries = 0, checked = null, last = '';
-    while (tries < (check ? 3 : 1)) {
+    while (tries < 1) {   // lighter (12/21, Ariana): one drawing per tap, checked once, never redrawn
       tries++;
       const tpl = await template(env, g, style);
       if (tpl) {   // a shape with a drawn template (barrel): picture-to-picture from that outline, so the shape holds
