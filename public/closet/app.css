@@ -206,3 +206,8 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .acts.fl{margin-top:10px;align-items:center}
 .fs{margin:6px 22px 24px;padding:16px;border-radius:18px;background:var(--tile);border:1px solid var(--line)}
 .fdots{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin:12px 0 10px;justify-items:center}.fdots .fd{width:16px;height:16px;margin:0}
+
+/* keep one colour */
+.kcv{max-width:100%;max-height:100%;object-fit:contain;cursor:crosshair;touch-action:manipulation}
+.kcbar{margin:8px 0 12px}.kcbar .k{margin:0 0 6px}
+.kcs{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--soft,#6b6b5a)}.kcs input{flex:1;accent-color:var(--acc)}

@@ -347,6 +347,78 @@ async function isolate(key, parts, say) {
   return true;
 }
 
+/* keep one colour (12/22, Ariana): when a shop photo shows the piece worn over something else (a shirt collar under a sweater),
+   tap the piece and only the connected area of that colour stays; holes inside it are filled so texture and shadows stay.
+   More taps add colours (a shadowed side); the slider sets how close a colour must be. The original stays in o/, so redo cut-out brings the old cut back. */
+async function keepColour(p) {
+  const key = p.photo, img = new Image(); img.src = '/api/closet/photo/' + key.slice(2) + '?i=' + Date.now(); await img.decode();
+  const W = img.naturalWidth, H = img.naturalHeight, N = W * H;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const src = g.getImageData(0, 0, W, H), px = src.data, L = new Float32Array(N), A = new Float32Array(N), B = new Float32Array(N);
+  const lin = v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4, f = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+  for (let i = 0; i < N; i++) { const r = lin(px[i * 4]), gg = lin(px[i * 4 + 1]), b = lin(px[i * 4 + 2]);
+    const x = f((r * .4124 + gg * .3576 + b * .1805) / .9505), y = f(r * .2126 + gg * .7152 + b * .0722), z = f((r * .0193 + gg * .1192 + b * .9505) / 1.089);
+    L[i] = 116 * y - 16; A[i] = 500 * (x - y); B[i] = 200 * (y - z); }
+  const seeds = []; let keep = null;
+  $('#car2').scrollTo({ left: 0 });
+  const prev = $('#prev'); prev.innerHTML = '<canvas id="kcv" class="kcv"></canvas>';
+  const v = $('#kcv'); v.width = W; v.height = H; const vg = v.getContext('2d');
+  const bar = document.createElement('div'); bar.className = 'kcbar';
+  bar.innerHTML = '<p class="k">// tap the colour to keep</p><label class="kcs"><span>close</span><input type="range" id="kctol" min="8" max="60" value="24"><span>loose</span></label><div class="acts"><button class="sm" id="kcundo" type="button">start over</button><button class="sm" id="kcno" type="button">cancel</button><button class="sm p" id="kcok" type="button" disabled>save</button></div>';
+  $('#car2').after(bar); $('#dots2') && ($('#dots2').hidden = true);
+  const draw0 = () => { vg.clearRect(0, 0, W, H); vg.globalAlpha = seeds.length ? .14 : 1; vg.drawImage(c, 0, 0); vg.globalAlpha = 1;
+    if (!keep) return; const out = vg.createImageData(W, H), o = out.data;
+    for (let i = 0; i < N; i++) if (keep[i]) { o[i * 4] = px[i * 4]; o[i * 4 + 1] = px[i * 4 + 1]; o[i * 4 + 2] = px[i * 4 + 2]; o[i * 4 + 3] = px[i * 4 + 3]; }
+    const t = document.createElement('canvas'); t.width = W; t.height = H; t.getContext('2d').putImageData(out, 0, 0); vg.drawImage(t, 0, 0); };
+  const grow = () => {
+    const tol = +$('#kctol').value, k = new Uint8Array(N), q = new Int32Array(N);
+    for (const sd of seeds) { let h = 0, t = 0; if (!k[sd.i]) { k[sd.i] = 1; q[t++] = sd.i; }
+      while (h < t) { const i = q[h++], x = i % W, y = (i / W) | 0;
+        for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1]) {
+          if (j < 0 || k[j] || px[j * 4 + 3] < 40) continue;
+          // a colourful piece is matched on its hue and how colourful it is, with a wide band for lightness, so its shadows and
+          // highlights stay (Ariana: dark and light of the same tone); black, white and grey have no hue, so lightness counts more there
+          const dl = L[j] - sd.l, da = A[j] - sd.a, db = B[j] - sd.b;
+          // colour is judged by hue and saturation (chroma for its lightness), which stay steady from shadow to highlight;
+          // white or grey next to a dark muted green differs in saturation even when the hue numbers look close
+          let ok;
+          if (sd.s > .15) { const sj = Math.hypot(A[j], B[j]) / Math.max(L[j], 4); let dh = Math.abs(Math.atan2(B[j], A[j]) - sd.h) * 57.3; if (dh > 180) dh = 360 - dh;
+            ok = dh < tol * 1.2 && Math.abs(sj - sd.s) < sd.s * tol / 45 && Math.abs(dl) < tol * 2.5; }
+          else ok = (dl * .7) ** 2 + da * da + db * db < tol * tol;
+          if (ok) { k[j] = 1; q[t++] = j; } } } }
+    // fill holes: whatever the outside can't reach without crossing kept pixels belongs to the piece
+    const out = new Uint8Array(N); let h = 0, t = 0;
+    for (let x = 0; x < W; x++) for (const i of [x, (H - 1) * W + x]) if (!k[i] && !out[i]) { out[i] = 1; q[t++] = i; }
+    for (let y = 0; y < H; y++) for (const i of [y * W, y * W + W - 1]) if (!k[i] && !out[i]) { out[i] = 1; q[t++] = i; }
+    while (h < t) { const i = q[h++], x = i % W, y = (i / W) | 0;
+      for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1]) if (j >= 0 && !k[j] && !out[j]) { out[j] = 1; q[t++] = j; } }
+    for (let i = 0; i < N; i++) if (!out[i] && px[i * 4 + 3] > 0) k[i] = 1;
+    keep = k; draw0(); $('#kcok').disabled = false;
+  };
+  v.onclick = e => { const r = v.getBoundingClientRect(), sc = Math.min(r.width / W, r.height / H), ox = r.left + (r.width - W * sc) / 2, oy = r.top + (r.height - H * sc) / 2;
+    const x = Math.round((e.clientX - ox) / sc), y = Math.round((e.clientY - oy) / sc); if (x < 0 || y < 0 || x >= W || y >= H) return;
+    let l = 0, a = 0, b = 0, n = 0; const R = Math.max(2, Math.round(Math.min(W, H) / 200));
+    for (let yy = Math.max(0, y - R); yy <= Math.min(H - 1, y + R); yy++) for (let xx = Math.max(0, x - R); xx <= Math.min(W - 1, x + R); xx++) { const i = yy * W + xx; if (px[i * 4 + 3] > 40) { l += L[i]; a += A[i]; b += B[i]; n++; } }
+    if (!n) return toast('Tap on the piece itself');
+    seeds.push({ i: y * W + x, l: l / n, a: a / n, b: b / n, s: Math.hypot(a / n, b / n) / Math.max(l / n, 4), h: Math.atan2(b / n, a / n) }); grow(); };
+  $('#kctol').oninput = () => seeds.length && grow();
+  const done = msg => { bar.remove(); $('#dots2') && ($('#dots2').hidden = false); prev.innerHTML = `<img class="ph" src="/api/closet/photo/${esc(key.slice(2))}?v=${Date.now()}" alt="">`; if (msg) $('#isomsg').textContent = msg; };
+  $('#kcundo').onclick = () => { seeds.length = 0; keep = null; draw0(); $('#kcok').disabled = true; };
+  $('#kcno').onclick = () => done('');
+  $('#kcok').onclick = async () => {
+    $('#kcok').disabled = true; let x0 = W, y0 = H, x1 = -1, y1 = -1; const d = g.createImageData(W, H), o = d.data;
+    for (let i = 0; i < N; i++) if (keep[i]) { o.set(px.subarray(i * 4, i * 4 + 4), i * 4); const x = i % W, y = (i / W) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const pad = Math.round(Math.max(W, H) * .02); x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(W - 1, x1 + pad); y1 = Math.min(H - 1, y1 + pad);
+    const t = document.createElement('canvas'); t.width = W; t.height = H; t.getContext('2d').putImageData(d, 0, 0);
+    const oc = document.createElement('canvas'); oc.width = x1 - x0 + 1; oc.height = y1 - y0 + 1; oc.getContext('2d').drawImage(t, x0, y0, oc.width, oc.height, 0, 0, oc.width, oc.height);
+    try { const blob = await new Promise(ok => oc.toBlob(ok, 'image/png'));
+      await api('photo/' + key.slice(2), { method: 'PUT', body: blob, headers: { 'content-type': 'image/png' } });
+      await load(); draw(); done('Done. Only that colour is left. Redo cut-out brings the old one back.');
+    } catch (e) { $('#kcok').disabled = false; toast('Couldn’t save. Try again.'); }
+  };
+  draw0();
+}
+
 function doll() {
   const R = [[0, 8], [14, 10], [18, 30], [14, 48], [9, 56], [10, 64], [34, 72], [44, 84], [46, 110], [54, 160], [60, 200], [52, 204], [44, 170], [38, 128], [36, 150], [34, 190], [40, 214], [36, 250], [30, 300], [26, 350], [22, 392], [26, 404], [10, 406], [8, 392], [8, 350], [6, 300], [4, 240], [0, 236]];
   const w = 170, h = 500, col = '#E62CC0', cx = w / 2, X = x => cx + x * w / 150, Y = y => y * h / 420;
@@ -369,7 +441,7 @@ function pieceSheet(p, sec) {
   sheet(`<h2>// ${p ? 'edit piece' : s === 'wish' ? 'add to wishlist' : 'add a piece'}</h2>
     ${p && (p.photo || /^https:/.test(p.src || '')) ? `<div class="car2" id="car2"><div class="sl"><span class="chip2">no background</span><div class="prev" id="prev">${pic(draft)}</div></div><div class="sl"><span class="chip2">in situ</span><div class="prev situ"><img class="ph" id="situimg" src="${p.photo ? '/api/closet/situ/' + esc(p.photo.slice(2)) + '?v=' + Date.now() : esc(p.src)}" alt="${esc(p.name)} in situ" referrerpolicy="no-referrer"></div></div></div><div class="dots2" id="dots2"><i class="on"></i><i></i></div>`
       : `<div class="prev" id="prev">${draft.photo ? pic(draft) : draft._img ? `<img class="ph" src="${esc(draft._img)}" alt="">` : '<span class="sub">no photo yet</span>'}</div>`}
-    ${p && (p.sec === 'closet' || p.photo) ? `<div class="acts" style="margin-bottom:10px">${p.sec === 'closet' ? `<button class="sm" id="towash" type="button">${inWash(p.id) ? 'washed ✓' : 'put in the wash'}</button>` : ''}${p.photo ? '<span class="pa" data-for="0"><button class="sm" id="recutnow" type="button">redo cut-out</button>' + (partsFor(p) ? '<button class="sm" id="isonow" type="button">keep just the piece</button>' : '') + '<button class="sm" id="revert" type="button">use in situ for try on</button></span><span class="pa" data-for="1" hidden><button class="sm" id="situnew" type="button">change in situ photo</button></span>' : ''}</div><p class="sub" id="isomsg"></p>` : ''}
+    ${p && (p.sec === 'closet' || p.photo) ? `<div class="acts" style="margin-bottom:10px">${p.sec === 'closet' ? `<button class="sm" id="towash" type="button">${inWash(p.id) ? 'washed ✓' : 'put in the wash'}</button>` : ''}${p.photo ? '<span class="pa" data-for="0"><button class="sm" id="recutnow" type="button">redo cut-out</button>' + (partsFor(p) ? '<button class="sm" id="isonow" type="button">keep just the piece</button>' : '') + '<button class="sm" id="kcnow" type="button">keep one colour</button><button class="sm" id="revert" type="button">use in situ for try on</button></span><span class="pa" data-for="1" hidden><button class="sm" id="situnew" type="button">change in situ photo</button></span>' : ''}</div><p class="sub" id="isomsg"></p>` : ''}
     <label class="fld"><span>${s === 'wish' ? 'shop link' : 'link to the listing, or to the picture itself'}</span><input id="url" type="url" inputmode="url" placeholder="https://" value="${esc(draft.url || '')}"></label><button class="sm" id="readlink" type="button">use this link</button><p class="err" id="lerr"></p>${p && S.d.watch && S.d.watch[p.id] && S.d.watch[p.id].err ? '<p class="sub" style="margin:-4px 0 12px">This shop blocks automatic checks. Share it again from Safari to update its price and stock.</p>' : ''}
     <div class="acts" style="margin:0 0 12px"><label class="sm p" style="display:inline-flex;align-items:center">${draft.photo || draft._blob ? 'change photo' : '+ photo'}<input id="file" type="file" accept="image/*" hidden></label><button class="sm" id="paste" type="button">paste a cut-out</button>${s !== 'wish' ? '<button class="sm" id="desc" type="button">describe it</button>' : ''}</div>
     <div id="descp" hidden><label class="fld"><span>what is it?</span><textarea id="dtext" placeholder="black wool midi skirt, A-line, side slit, small gold button at the waist"></textarea></label>
@@ -429,6 +501,7 @@ function pieceSheet(p, sec) {
     } catch (e) { $('#isomsg').textContent = 'The piece finder couldn’t load. Check your connection and try again.'; }
     b.disabled = false;
   };
+  if ($('#kcnow')) $('#kcnow').onclick = () => keepColour(p);
   if ($('#towash')) $('#towash').onclick = async () => { const on = !inWash(p.id); await post('wash', { ids: [p.id], on }); await load(); close(); draw(); toast(on ? 'In the wash' : 'Clean'); };
   $('#savep').onclick = savePiece;
   if ($('#delp')) $('#delp').onclick = () => { $('#delc').innerHTML = `<p class="sub" style="margin:10px 0 6px">Delete ${esc(p.name)} and its photo? This can’t be undone.</p><button class="big p" id="delok" type="button">Yes, delete it</button>`;
