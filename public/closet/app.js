@@ -619,16 +619,17 @@ function settings() {
 }
 /* import pieces from a file (a list of name, category, shop, price, size and picture link); she ticks what's hers */
 function importSheet(d) {
+  const wish = d && d.sec === 'wish', where = wish ? 'wishlist' : 'closet';   // a file with sec: 'wish' (e.g. her Shop likes) lands in the wishlist, pictures kept as the shop's
   const items = (d && d.items || []).filter(x => x && x.name), have = new Map(S.d.pieces.map(p => [String(p.name).toLowerCase(), p]));
   items.forEach(x => { x._have = have.get(String(x.name).toLowerCase()) || null; });
   if (!items.length) { toast('Nothing to import in that file'); return; }
-  sheet(`<h2>// import · ${items.length} pieces</h2><p class="sub" style="margin-bottom:10px">${d.source ? esc(d.source) + '. ' : ''}Untick anything that isn’t yours. Pictures are cut out as they’re added.</p>
+  sheet(`<h2>// import · ${items.length} pieces</h2><p class="sub" style="margin-bottom:10px">${d.source ? esc(d.source) + '. ' : ''}${wish ? 'Untick anything you don’t want. Links are watched for price drops and stock.' : 'Untick anything that isn’t yours. Pictures are cut out as they’re added.'}</p>
     <div class="imp">${items.map((x, i) => `<label class="ir"><input type="checkbox" data-i="${i}" ${x._have ? 'disabled' : x.on === false ? '' : 'checked'}><span class="ar">${x.image ? `<img class="ph" src="${esc(x.image)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : ''}</span>
-      <span class="tx"><b>${esc(x.name)}</b><span class="sub">${x._have ? 'already in your closet' : esc([x.shop, x.size && 'size ' + x.size, x.price].filter(Boolean).join(' · '))}</span>
+      <span class="tx"><b>${esc(x.name)}</b><span class="sub">${x._have ? 'already in your ' + where : esc([x.shop, x.size && 'size ' + x.size, x.price].filter(Boolean).join(' · '))}</span>
       <select data-c="${i}">${CATS.map(c => `<option${c === x.cat ? ' selected' : ''}>${c}</option>`).join('')}</select></span></label>`).join('')}</div>
-    <button class="big p" id="impgo">Add to my closet</button><p class="err" id="imperr"></p>`);
+    <button class="big p" id="impgo">Add to my ${where}</button><p class="err" id="imperr"></p>`);
   const relink = items.some(x => x._have && x.image && !x._have.src);
-  const count = () => { const n = $('#sheetIn').querySelectorAll('[data-i]:checked').length; $('#impgo').textContent = n ? `Add ${n} to my closet` : relink ? 'Link them to their original pictures' : 'Nothing to add'; $('#impgo').disabled = !n && !relink; };
+  const count = () => { const n = $('#sheetIn').querySelectorAll('[data-i]:checked').length; $('#impgo').textContent = n ? `Add ${n} to my ${where}` : relink ? 'Link them to their original pictures' : 'Nothing to add'; $('#impgo').disabled = !n && !relink; };
   $('#sheetIn').querySelectorAll('[data-i]').forEach(c => c.onchange = count); count();
   $('#impgo').onclick = async () => {
     const pick = [...$('#sheetIn').querySelectorAll('[data-i]:checked')].map(c => ({ ...items[+c.dataset.i], cat: $(`[data-c="${c.dataset.i}"]`).value }));
@@ -637,15 +638,15 @@ function importSheet(d) {
     for (const x of pick) {
       $('#impgo').textContent = `Adding ${done + 1} of ${pick.length}…`;
       try {
-        const body = { name: String(x.name).slice(0, 120), cat: CATS.includes(x.cat) ? x.cat : 'tops', sec: 'closet', shop: x.shop || null, price: x.price || null, size: x.size || null, note: x.bought ? 'bought ' + x.bought : null };
+        const body = { name: String(x.name).slice(0, 120), cat: CATS.includes(x.cat) ? x.cat : 'tops', sec: wish ? 'wish' : 'closet', url: x.url || null, shop: x.shop || null, price: x.price || null, size: x.size || null, note: x.bought ? 'bought ' + x.bought : null };
         const { id } = await post('piece', body);
-        if (x.image) try { const r = await post('cutout', { id, url: x.image }); await ensureCut(r.key, r); await post('piece', { ...body, id, photo: r.key });
-          const parts = partsFor(body); if (parts) await isolate(r.key, parts, t => $('#impgo').textContent = `${done + 1} of ${pick.length}: ${t}`).catch(() => {});
+        if (x.image) try { const r = await post('cutout', { id, url: x.image, keep: wish }); if (!wish) await ensureCut(r.key, r); await post('piece', { ...body, id, photo: r.key });
+          const parts = !wish && partsFor(body); if (parts) await isolate(r.key, parts, t => $('#impgo').textContent = `${done + 1} of ${pick.length}: ${t}`).catch(() => {});
         } catch (e) { nopic++; }
         done++;
       } catch (e) {}
     }
-    await load(); close(); S.tab = 'closet'; S.sec = 'closet'; S.cat = 'all'; draw();
+    await load(); close(); S.tab = 'closet'; S.sec = wish ? 'wish' : 'closet'; S.cat = 'all'; draw();
     toast(pick.length ? `${done} added${nopic ? ` · ${nopic} without a picture` : ''}` : 'Linked to their original pictures');
   };
 }
