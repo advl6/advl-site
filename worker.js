@@ -21,6 +21,7 @@ export default {
       return new Response(res.body, { status: res.status, headers });
     }
     if (url.pathname.startsWith('/api/closet/')) {
+      request.ctx = ctx;   // lets a test notification go out a little later (push/test with delay)
       try { return await closet(request, env, url); }
       catch (e) { return J({ error: 'server', detail: String(e && e.message || e) }, 500); }
     }
@@ -441,6 +442,11 @@ async function closet(request, env, url) {
     return J({ ok: true });
   }
   if (path === 'wx/test' && M === 'POST') return J(await wxBrief(env, true));
+  if (path === 'push/test' && M === 'POST' && request.ctx && (await request.clone().json().catch(() => ({}))).delay) {   // 12/23: sent 15 s later so the app can be closed first (iOS may not show it while the app is open)
+    const total = (await DB.prepare('SELECT COUNT(*) AS n FROM subs').first()).n;
+    request.ctx.waitUntil(new Promise(r => setTimeout(r, 15000)).then(() => pushAll(env, { title: 'advl closet', body: 'Test from settings. If you can read this, reminders work.', url: '/closet/' })));
+    return J({ queued: true, total });
+  }
   if (path === 'push/test' && M === 'POST') return J(await pushAll(env, { title: 'advl closet', body: 'Reminders are on. Each morning you\u2019ll get a check-in here.', url: '/closet/' }, true));
   return J({ error: 'not found' }, 404);
 }

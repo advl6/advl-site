@@ -718,7 +718,7 @@ function settings() {
   sheet(`<h2>// settings</h2>
     <p class="k" style="margin-bottom:6px">// morning reminder</p>
     ${!standalone ? '<p class="sub" style="margin-bottom:12px">To get the morning “did you wear it?” reminder, add this app to your Home Screen first: tap Share in Safari, then Add to Home Screen, then open it from there.</p>'
-      : `<p class="sub" style="margin-bottom:10px">${S.d.subs ? 'Reminders are on.' : 'Turn them on to get the check-in and wishlist alerts.'}</p><button class="big p" id="pushon">${S.d.subs ? 'Send a test' : 'Turn on reminders'}</button>`}
+      : `<p class="sub" style="margin-bottom:10px">${S.d.subs ? 'Reminders are on.' : 'Turn them on to get the check-in and wishlist alerts.'}</p><button class="big p" id="pushon">${S.d.subs ? 'Send a test' : 'Turn on reminders'}</button>${S.d.subs ? '<p class="sub" style="margin-top:10px">Nothing arrives? <button class="lnk" id="pushlater" type="button">send one in 15 seconds</button>, then close the app or lock your phone. Still nothing: <button class="lnk" id="pushre" type="button">sign this phone up again</button>.</p>' : ''}`}
     <p class="k" style="margin:18px 0 6px">// notification times</p>
     <div class="nt"><label class="chk" style="margin:0"><input type="checkbox" id="mon" ${pr.morningOn ? 'checked' : ''}> did you wear it?</label><input type="time" id="mtime" step="900" value="${pr.morning}" ${pr.morningOn ? '' : 'disabled'}></div>
     <p class="sub" style="margin:4px 0 12px">Asks about yesterday’s outfit at this time each day.</p>
@@ -754,6 +754,8 @@ function settings() {
   if (S.d.owner) invWire();
   if ($('#feedon')) $('#feedon').onchange = async () => { try { const r = await post('prefs', { feed: $('#feedon').checked }); S.d.prefs = r.prefs; $('#fdmsg').textContent = r.prefs.feed ? 'On. The widget can show today’s outfit and wishlist.' : 'Off. The widget shows nothing.'; } catch (e) { $('#fdmsg').textContent = 'Couldn’t save. Try again.'; } };
   ['mon', 'mtime', 'wmode', 'wtime', 'xon', 'xtime'].forEach(id => $('#' + id) && ($('#' + id).onchange = savePrefs));
+  if ($('#pushlater')) $('#pushlater').onclick = async () => { try { const r = await post('push/test', { delay: 1 }); toast(r.total ? 'Coming in 15 seconds. Close the app now.' : 'No device is signed up.'); } catch (e) { toast('Couldn’t send: ' + (e.message || 'try again')); } };
+  if ($('#pushre')) $('#pushre').onclick = () => { S.d.subs = 0; pushOn(); };
   if ($('#xtest')) $('#xtest').onclick = async () => { try { const r = await post('wx/test'); toast(pushMsg(r, 'Weather sent')); } catch (e) { toast('Couldn’t get the weather: ' + (e.message || 'try again')); } };
   $('#mefile').onchange = async e => { const f = e.target.files[0]; if (!f) return; draft = {}; await takePhotoTo(f); };
   $('#signout').onclick = async () => { await post('logout'); close(); gate('login'); };
