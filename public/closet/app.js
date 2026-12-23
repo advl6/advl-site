@@ -457,7 +457,7 @@ function pieceSheet(p, sec) {
   sheet(`<h2>// ${p ? 'edit piece' : s === 'wish' ? 'add to wishlist' : 'add a piece'}</h2>
     ${p && (p.photo || /^https:/.test(p.src || '')) ? `<div class="car2" id="car2"><div class="sl"><span class="chip2">no background</span><div class="prev" id="prev">${pic(draft)}</div></div><div class="sl"><span class="chip2">in situ</span><div class="prev situ"><img class="ph" id="situimg" src="${p.photo ? '/api/closet/situ/' + esc(p.photo.slice(2)) + '?v=' + Date.now() : esc(p.src)}" alt="${esc(p.name)} in situ" referrerpolicy="no-referrer"></div></div></div><div class="dots2" id="dots2"><i class="on"></i><i></i></div>`
       : `<div class="prev" id="prev">${draft.photo ? pic(draft) : draft._img ? `<img class="ph" src="${esc(draft._img)}" alt="">` : '<span class="sub">no photo yet</span>'}</div>`}
-    ${p && (p.sec === 'closet' || p.sec === 'wish' || p.photo) ? `<div class="acts" style="margin-bottom:10px">${p.sec === 'closet' ? `<button class="sm" id="towash" type="button">${inWash(p.id) ? 'washed ✓' : 'put in the wash'}</button>` : ''}${p.sec === 'wish' ? `<button class="sm p" id="tobuy" type="button">+ add to closet</button>` : ''}${p.photo ? '<span class="pa" data-for="0"><button class="sm" id="recutnow" type="button">redo cut-out</button>' + (partsFor(p) ? '<button class="sm" id="isonow" type="button">keep just the piece</button>' : '') + '<button class="sm" id="kcnow" type="button">keep one colour</button><button class="sm" id="revert" type="button">use in situ for try on</button></span><span class="pa" data-for="1" hidden><button class="sm" id="situnew" type="button">change in situ photo</button></span>' : ''}</div><p class="sub" id="isomsg"></p>` : ''}
+    ${p && (p.sec === 'closet' || p.sec === 'wish' || p.photo) ? `<div class="acts" style="margin-bottom:10px">${p.sec === 'closet' ? `<button class="sm" id="towash" type="button">${inWash(p.id) ? 'washed ✓' : 'put in the wash'}</button>` : ''}${p.sec === 'wish' ? `<button class="sm p" id="tobuy" type="button">+ add to closet</button>` : ''}${p.photo ? '<span class="pa" data-for="0"><button class="sm" id="recutnow" type="button">redo cut-out</button>' + (partsFor(p) ? '<button class="sm" id="isonow" type="button">keep just the piece</button>' : '') + '<button class="sm" id="kcnow" type="button">keep one colour</button><button class="sm" id="revert" type="button">use in situ for try on</button></span><span class="pa" data-for="1" hidden><button class="sm" id="situnew" type="button">change in situ photo</button></span>' : ''}</div><p class="sub" id="isomsg"></p>${p.photo || /^https:/.test(p.src || '') ? '<div id="earlier"></div>' : ''}` : ''}
     <label class="fld"><span>${s === 'wish' ? 'shop link' : 'link to the listing, or to the picture itself'}</span><input id="url" type="url" inputmode="url" placeholder="https://" value="${esc(draft.url || '')}"></label><button class="sm" id="readlink" type="button">use this link</button><p class="err" id="lerr"></p>${p && S.d.watch && S.d.watch[p.id] && S.d.watch[p.id].err ? '<p class="sub" style="margin:-4px 0 12px">This shop blocks automatic checks. Share it again from Safari to update its price and stock.</p>' : ''}
     <div class="acts" style="margin:0 0 12px"><label class="sm p" style="display:inline-flex;align-items:center">${draft.photo || draft._blob ? 'change photo' : '+ photo'}<input id="file" type="file" accept="image/*" hidden></label><button class="sm" id="paste" type="button">paste a cut-out</button>${s !== 'wish' ? '<button class="sm" id="desc" type="button">describe it</button>' : ''}</div>
     <div id="descp" hidden><label class="fld"><span>what is it?</span><textarea id="dtext" placeholder="black wool midi skirt, A-line, side slit, small gold button at the waist"></textarea></label>
@@ -500,6 +500,16 @@ function pieceSheet(p, sec) {
   const fresh = async msg => { $('#prev').innerHTML = `<img class="ph" src="/api/closet/photo/${esc(p.photo.slice(2))}?v=${Date.now()}" alt="">`; $('#isomsg').textContent = msg; await load(); draw(); };
   if ($('#car2')) { const c = $('#car2'); c.onscroll = () => { const i = Math.round(c.scrollLeft / c.clientWidth); $('#dots2').querySelectorAll('i').forEach((d, k) => d.classList.toggle('on', k === i)); document.querySelectorAll('.pa').forEach(r => r.hidden = +r.dataset.for !== i); };
     $('#situimg').onerror = () => { if (p.src && $('#situimg').src !== p.src) $('#situimg').src = p.src; }; }
+  /* earlier pictures (12/23, Ariana): the shop's own picture and the last pictures before each edit; tap one to bring it back */
+  const earlier = async () => { const box = $('#earlier'); if (!box) return;
+    let d; try { d = await api('pics/' + p.id); } catch (e) { return; }
+    if (!d.shop && !d.list.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `<p class="k" style="margin:4px 0 0">// earlier pictures</p><div class="hrow">${d.shop ? `<button class="hp shop" type="button" data-shop="1"><img src="/api/closet/pic/${esc(p.id)}/shop" alt="the shop's picture" onerror="this.src='${esc(d.src || '')}'" referrerpolicy="no-referrer"><span>shop picture</span></button>` : ''}${d.list.map(h => `<button class="hp" type="button" data-ts="${h.ts}"><img src="/api/closet/pic/${esc(p.id)}/${h.ts}" alt="" loading="lazy"><span>${esc(ago(h.ts))}</span></button>`).join('')}</div>${d.shop ? '<p class="sub" style="margin:2px 0 10px">The shop picture comes back cut out. <button class="lnk" id="shopraw" type="button">use it as the shop shows it</button></p>' : ''}`;
+    const back = async (b, msg) => { $('#isomsg').textContent = 'Bringing it back…'; try { const r = await post('restore', b); if (r.cut) await ensureCut(r.key, r).catch(() => {}); p.photo = p.photo || r.key; await fresh(msg); earlier(); } catch (e) { $('#isomsg').textContent = 'Couldn’t: ' + (e.message || 'try again'); } };
+    box.querySelectorAll('[data-ts]').forEach(b => b.onclick = () => back({ id: p.id, ts: +b.dataset.ts }, 'That picture is back. The one before it is kept here too.'));
+    box.querySelectorAll('[data-shop]').forEach(b => b.onclick = () => back({ id: p.id, shop: true }, 'The shop picture is back, cut out.'));
+    if ($('#shopraw')) $('#shopraw').onclick = () => back({ id: p.id, shop: true, cut: false }, 'The shop picture is back as the shop shows it.');
+  }; earlier();
   if ($('#situnew')) $('#situnew').onclick = () => { $('#file').click(); $('#isomsg').textContent = 'Pick the new photo, then tap Save. It becomes the in situ picture, and the cut-out is made from it.'; };
   if ($('#revert')) $('#revert').onclick = async () => {
     $('#isomsg').textContent = 'Putting the original back…';
@@ -771,13 +781,13 @@ function importSheet(d) {
       <span class="tx"><b>${esc(x.name)}</b><span class="sub">${x._have ? 'already in your ' + where : esc([x.shop, x.size && 'size ' + x.size, x.price && priceText(x.price)].filter(Boolean).join(' · '))}</span>
       <select data-c="${i}">${CATS.map(c => `<option${c === x.cat ? ' selected' : ''}>${c}</option>`).join('')}</select></span></label>`).join('')}</div>
     <button class="big p" id="impgo">Add to my ${where}</button><p class="err" id="imperr"></p>`);
-  const relink = items.some(x => x._have && x.image && !x._have.src);
-  const count = () => { const n = $('#sheetIn').querySelectorAll('[data-i]:checked').length; $('#impgo').textContent = n ? `Add ${n} to my ${where}` : relink ? 'Link them to their original pictures' : 'Nothing to add'; $('#impgo').disabled = !n && !relink; };
+  const relink = items.some(x => x._have && ((x.image && !x._have.src) || (x.url && !x._have.url)));
+  const count = () => { const n = $('#sheetIn').querySelectorAll('[data-i]:checked').length; $('#impgo').textContent = n ? `Add ${n} to my ${where}` : relink ? 'Add their links and original pictures' : 'Nothing to add'; $('#impgo').disabled = !n && !relink; };
   $('#sheetIn').querySelectorAll('[data-i]').forEach(c => c.onchange = count); count();
   $('#impgo').onclick = async () => {
     const pick = [...$('#sheetIn').querySelectorAll('[data-i]:checked')].map(c => ({ ...items[+c.dataset.i], cat: $(`[data-c="${c.dataset.i}"]`).value }));
     $('#impgo').disabled = true; let done = 0, nopic = 0;
-    for (const x of items) if (x._have && x.image && !x._have.src) await post('piece', { ...x._have, src: x.image }).catch(() => {});   // pieces already here learn where their picture came from
+    for (const x of items) if (x._have && ((x.image && !x._have.src) || (x.url && !x._have.url))) await post('piece', { ...x._have, src: x._have.src || x.image || null, url: x._have.url || x.url || null }).catch(() => {});   // pieces already here learn their link and where their picture came from
     for (const x of pick) {
       $('#impgo').textContent = `Adding ${done + 1} of ${pick.length}…`;
       try {
@@ -790,7 +800,7 @@ function importSheet(d) {
       } catch (e) {}
     }
     await load(); close(); S.tab = 'closet'; S.sec = wish ? 'wish' : 'closet'; S.cat = 'all'; draw();
-    toast(pick.length ? `${done} added${nopic ? ` · ${nopic} without a picture` : ''}` : 'Linked to their original pictures');
+    toast(pick.length ? `${done} added${nopic ? ` · ${nopic} without a picture` : ''}` : 'Links and original pictures added');
   };
 }
 async function takePhotoTo(f) {

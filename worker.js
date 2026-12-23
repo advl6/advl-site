@@ -66,7 +66,8 @@ function schema(env) {
     `CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, sub TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS watch (id TEXT PRIMARY KEY, price REAL, was REAL, cur TEXT, low REAL, high REAL, stock TEXT, size_stock TEXT, ev TEXT, evt INTEGER, checked INTEGER, err TEXT)`,
     `CREATE TABLE IF NOT EXISTS hist (id TEXT, t INTEGER, price REAL)`,
-    `CREATE TABLE IF NOT EXISTS wears (id TEXT, day TEXT, PRIMARY KEY (id, day))`
+    `CREATE TABLE IF NOT EXISTS wears (id TEXT, day TEXT, PRIMARY KEY (id, day))`,
+    `CREATE TABLE IF NOT EXISTS pics (id TEXT, ts INTEGER, what TEXT, PRIMARY KEY (id, ts))`
   ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE plan ADD COLUMN feel INTEGER').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN src TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN good INTEGER').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN via TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN washed TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN layer TEXT').run().catch(() => {})).catch(e => { ready[u] = null; throw e; });
 }
 const kvGet = async (env, k) => (await env.DB.prepare('SELECT v FROM kv WHERE k=?').bind(k).first())?.v ?? null;
@@ -109,7 +110,7 @@ async function wearsOnce(env) {   // first run: count past wears from the plan's
   for (let i = 0; i < q.length; i += 50) await env.DB.batch(q.slice(i, i + 50));
   await kvSet(env, 'wears1', '1');
 }
-const TABLES = /\b(FROM|INTO|UPDATE|JOIN|TABLE IF NOT EXISTS|TABLE)\s+(kv|pieces|wash|outfits|plan|subs|watch|hist|wears)\b/g;
+const TABLES = /\b(FROM|INTO|UPDATE|JOIN|TABLE IF NOT EXISTS|TABLE)\s+(kv|pieces|wash|outfits|plan|subs|watch|hist|wears|pics)\b/g;
 const QUAL = /\b(pieces|wash|outfits|plan|watch|hist|wears)\.(?=[a-z_])/g;   // table-qualified columns (pieces.src)
 function scope(env, uid) {
   if (!uid) return env;
@@ -130,7 +131,7 @@ async function spend(genv, env, kind) {
 }
 async function dropCloset(env, uid) {   // closing a friend's closet removes its tables and photos
   const pre = 'u_' + uid + '_';
-  for (const t of ['kv', 'pieces', 'wash', 'outfits', 'plan', 'subs', 'watch', 'hist', 'wears']) await env.DB.prepare(`DROP TABLE IF EXISTS ${pre}${t}`).run().catch(() => {});
+  for (const t of ['kv', 'pieces', 'wash', 'outfits', 'plan', 'subs', 'watch', 'hist', 'wears', 'pics']) await env.DB.prepare(`DROP TABLE IF EXISTS ${pre}${t}`).run().catch(() => {});
   let cur; do { const l = await env.PHOTOS.list({ prefix: 'u/' + uid + '/', cursor: cur }); if (l.objects.length) await env.PHOTOS.delete(l.objects.map(o => o.key)); cur = l.truncated ? l.cursor : null; } while (cur);
 }
 
@@ -300,6 +301,7 @@ async function closet(request, env, url) {
       const buf = await request.arrayBuffer(); if (buf.byteLength > 12e6) return J({ error: 'big' }, 413);
       if (request.headers.get('x-new') === '1') await env.PHOTOS.put('o/' + m[1], buf, { httpMetadata: { contentType: type } });   // a new photo from her is the new in situ picture
       else if (!(await env.PHOTOS.head('o/' + m[1]))) { const was = await env.PHOTOS.get(key); if (was) await env.PHOTOS.put('o/' + m[1], await was.arrayBuffer(), { httpMetadata: was.httpMetadata }); }  // first replacement: keep the original
+      await snap(env, m[1], request.headers.get('x-what') || 'edit');
       await env.PHOTOS.put(key, buf, { httpMetadata: { contentType: type } });
       return J({ key });
     }
@@ -308,7 +310,7 @@ async function closet(request, env, url) {
       if (!('body' in o) || !o.body) return new Response(null, { status: 304, headers: { etag: o.httpEtag } });
       return new Response(o.body, { headers: { 'content-type': o.httpMetadata?.contentType || 'image/png', 'cache-control': 'private, no-cache', etag: o.httpEtag } });
     }
-    if (M === 'DELETE') { await env.PHOTOS.delete([key, 'o/' + m[1]]); return J({ ok: true }); }
+    if (M === 'DELETE') { await env.PHOTOS.delete([key, 'o/' + m[1]]); return J({ ok: true }); }   // h/ and s/ stay: the shop picture and history can bring it back
   }
   if (path === 'me' + '-photo' && M === 'POST') { const b = await body(); await kvSet(env, 'me_photo', b.key || ''); return J({ ok: true }); }
   if (path === 'wash' && M === 'POST') {
@@ -361,13 +363,46 @@ async function closet(request, env, url) {
   if (path === 'revert' && M === 'POST') {   // put the original picture back: the saved original, or fetch it again from where it came from
     const b = await body(), p = await DB.prepare('SELECT * FROM pieces WHERE id=?').bind(String(b.id || '')).first();
     if (!p || !p.photo) return J({ error: 'none' }, 404);
-    const k = p.photo.slice(2), o = await env.PHOTOS.get('o/' + k);
+    const k = p.photo.slice(2), o = await env.PHOTOS.get('o/' + k); await snap(env, k, 'before in situ');
     if (o) { await env.PHOTOS.put(p.photo, await o.arrayBuffer(), { httpMetadata: o.httpMetadata }); return J({ ok: true, from: 'saved' }); }
     if (p.src) {
       const r = await fetch(p.src, { headers: { 'user-agent': UA, accept: 'image/*' } }), type = (r.headers.get('content-type') || '').split(';')[0];
       if (r.ok && /^image\//.test(type)) { const buf = await r.arrayBuffer(); await env.PHOTOS.put('o/' + k, buf, { httpMetadata: { contentType: type } }); await env.PHOTOS.put(p.photo, buf, { httpMetadata: { contentType: type } }); return J({ ok: true, from: 'shop' }); }
     }
     return J({ error: 'none' }, 404);
+  }
+  /* picture history (12/23, Ariana): every picture a piece had before an edit is kept (last 10), plus the shop's own picture; any of them can come back */
+  if ((m = /^pics\/([\w-]+)$/.exec(path)) && M === 'GET') {
+    const p = await DB.prepare('SELECT src FROM pieces WHERE id=?').bind(m[1]).first();
+    const rows = (await DB.prepare('SELECT ts, what FROM pics WHERE id=? ORDER BY ts DESC').bind(m[1]).all()).results;
+    return J({ shop: !!(await env.PHOTOS.head('s/' + m[1])) || /^https:/.test((p && p.src) || ''), src: (p && p.src) || null, list: rows });
+  }
+  if ((m = /^pic\/([\w-]+)\/(shop|\d+)$/.exec(path)) && M === 'GET') {
+    const o = await env.PHOTOS.get(m[2] === 'shop' ? 's/' + m[1] : 'h/' + m[1] + '/' + m[2]); if (!o) return new Response('not found', { status: 404 });
+    return new Response(o.body, { headers: { 'content-type': o.httpMetadata?.contentType || 'image/png', 'cache-control': 'private, max-age=86400' } });
+  }
+  if (path === 'restore' && M === 'POST') {   // {id, ts} → that earlier picture is the photo again; {id, shop: true, cut} → the shop's own picture, cut out again or as it is
+    const b = await body(), id = String(b.id || ''); if (!/^[\w-]+$/.test(id)) return J({ error: 'id' }, 400);
+    const p = await DB.prepare('SELECT * FROM pieces WHERE id=?').bind(id).first(); if (!p) return J({ error: 'none' }, 404);
+    const key = 'p/' + id;
+    if (b.shop) {
+      let o = await env.PHOTOS.get('s/' + id), buf, type;
+      if (o) { buf = await o.arrayBuffer(); type = o.httpMetadata?.contentType || 'image/jpeg'; }
+      else if (/^https:/.test(p.src || '')) {
+        const r = await fetch(p.src, { headers: { 'user-agent': UA, accept: 'image/*' } }); type = (r.headers.get('content-type') || '').split(';')[0];
+        if (!r.ok || !/^image\//.test(type)) return J({ error: 'shop', detail: 'the shop wouldn’t give the picture again' }, 502);
+        buf = await r.arrayBuffer(); await env.PHOTOS.put('s/' + id, buf, { httpMetadata: { contentType: type } });
+      } else return J({ error: 'none', detail: 'no shop picture was kept for this piece' }, 404);
+      await env.PHOTOS.put('o/' + id, buf, { httpMetadata: { contentType: type } });
+      if (!p.photo) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(key, id).run();
+      if (b.cut === false) { await snap(env, id, 'before shop picture'); await env.PHOTOS.put(key, buf, { httpMetadata: { contentType: type } }); return J({ key, cut: false }); }
+      if (!(await spend(genv, env, 'cut'))) return J({ error: 'limit', detail: 'today’s limit is reached; it resets at midnight' }, 429);
+      return J(await keepCut(env, key, buf, type));
+    }
+    const h = await env.PHOTOS.get('h/' + id + '/' + parseInt(b.ts, 10)); if (!h) return J({ error: 'none' }, 404);
+    const buf = await h.arrayBuffer(); await snap(env, id, 'before going back');
+    await env.PHOTOS.put(key, buf, { httpMetadata: h.httpMetadata }); if (!p.photo) await DB.prepare('UPDATE pieces SET photo=? WHERE id=?').bind(key, id).run();
+    return J({ key });
   }
   if (path === 'recut' && M === 'POST') {   // a picture already saved (pasted or uploaded): take its background away
     if (!(await spend(genv, env, 'cut'))) return J({ error: 'limit', detail: 'today’s limit is reached; it resets at midnight' }, 429);
@@ -501,7 +536,9 @@ async function cutTo(env, pid, url, keep) {
   const type = (r.headers.get('content-type') || '').split(';')[0];
   if (!r.ok || !/^image\//.test(type)) return { error: 'image' };
   const buf = await r.arrayBuffer(); if (buf.byteLength > 15e6) return { error: 'big' };
-  if (pid) await env.DB.prepare('UPDATE pieces SET src=? WHERE id=?').bind(src.toString(), id).run();   // remember where the picture came from
+  if (pid) await env.DB.prepare('UPDATE pieces SET src=COALESCE(src, ?) WHERE id=?').bind(src.toString(), id).run();   // remember where the picture first came from
+  if (pid && !(await env.PHOTOS.head('s/' + id))) await env.PHOTOS.put('s/' + id, buf, { httpMetadata: { contentType: type } });   // the shop's own picture, never overwritten (12/23, Ariana)
+  if (pid) await snap(env, id, 'before shop picture');
   await env.PHOTOS.put('o/' + id, buf, { httpMetadata: { contentType: type } });                         // and keep it as it was
   if (keep) { await env.PHOTOS.put('p/' + id, buf, { httpMetadata: { contentType: type } }); return { key: 'p/' + id, cut: false }; }
   return await keepCut(env, 'p/' + id, buf, type);
@@ -550,7 +587,18 @@ async function tidyOnce(env) {
 }
 
 /* ---------- cut-outs: background removal with the Images binding; if it isn't available, the phone cuts away the plain background itself ---------- */
+/* keep the picture a piece has now before it is replaced: h/<id>/<ts>, listed in pics, the last 10 kept */
+async function snap(env, id, what) {
+  try {
+    const cur = await env.PHOTOS.get('p/' + id); if (!cur) return;
+    const ts = Date.now(); await env.PHOTOS.put('h/' + id + '/' + ts, await cur.arrayBuffer(), { httpMetadata: cur.httpMetadata });
+    await env.DB.prepare('INSERT OR REPLACE INTO pics (id, ts, what) VALUES (?,?,?)').bind(id, ts, String(what || 'edit').slice(0, 40)).run();
+    const old = (await env.DB.prepare('SELECT ts FROM pics WHERE id=? ORDER BY ts DESC LIMIT 50 OFFSET 10').bind(id).all()).results;
+    for (const r of old) { await env.PHOTOS.delete('h/' + id + '/' + r.ts); await env.DB.prepare('DELETE FROM pics WHERE id=? AND ts=?').bind(id, r.ts).run(); }
+  } catch (e) {}
+}
 async function keepCut(env, key, buf, type) {
+  if (/^p\/[\w-]+$/.test(key)) await snap(env, key.slice(2), 'before cut-out');
   const ok = 'o/' + key.slice(2); if (!(await env.PHOTOS.head(ok))) await env.PHOTOS.put(ok, buf, { httpMetadata: { contentType: type } });   // the original stays, for "original picture"
 
   if (env.IMAGES) {
