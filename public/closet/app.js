@@ -129,6 +129,9 @@ async function shared(raw) {
 }
 /* wear count (12/21, Ariana): wears since last washed, out of how many before it goes to the wash; shoes show their total */
 const washAfter = p => ['shoes', 'bags', 'accessories'].includes(p.cat) ? 0 : p.cat === 'outer' ? 3 : p.cat === 'bottoms' && /\b(jeans?|denim|trousers?|pants|slacks)\b/i.test((p.name || '') + ' ' + (p.kind || '')) ? 3 : 1;
+/* coats and jackets are a light or heavy layer (12/22, Ariana); until she sets one, the name decides */
+const HEAVY = /\b(puff\w*|padded|down|parka|wool|coat|shearling|quilted|teddy|sherpa|insulated|overcoat|peacoat|duffle)\b/i;
+const layerOf = p => p && p.cat === 'outer' ? (p.layer === 'heavy' || p.layer === 'light' ? p.layer : HEAVY.test((p.name || '') + ' ' + (p.kind || '')) ? 'heavy' : 'light') : null;
 const wearLine = p => { const w = (S.d.wears || {})[p.id]; if (!w || !w.total) return ''; const k = washAfter(p); return k > 1 ? `worn ${w.n}/${k}` : k ? `worn ${w.total}×` : `worn ${w.total}×`; };
 function draw() {
   const t = S.tab === 'closet' ? (S.sec === 'closet' ? 'closet' : SECS.find(s => s[0] === S.sec)[1]) : S.tab === 'plan' ? 'plan · two weeks' : S.tab;
@@ -144,7 +147,7 @@ const V = {
       const list = all.filter(p => p.sec === 'closet' && (S.cat === 'all' || p.cat === S.cat));
       h += `<div class="cats">${['all', ...CATS].map(c => `<button class="${c === S.cat ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('')}</div>`;
       h += `<p class="cnt"><span>${list.length} ${list.length === 1 ? 'piece' : 'pieces'} · ${S.d.wash.length} in the wash</span></p>`;
-      h += list.length ? `<div class="grid">${list.map(p => `<button class="cell" data-piece="${p.id}">${inWash(p.id) ? drop : ''}<span class="art">${pic(p)}</span><span class="nm">${esc(p.name)}</span>${wearLine(p) ? `<span class="wc">${wearLine(p)}</span>` : ''}</button>`).join('')}</div>`
+      h += list.length ? `<div class="grid">${list.map(p => `<button class="cell" data-piece="${p.id}">${inWash(p.id) ? drop : ''}<span class="art">${pic(p)}</span><span class="nm">${esc(p.name)}</span>${layerOf(p) || wearLine(p) ? `<span class="wc">${[layerOf(p) ? layerOf(p) + ' layer' : '', wearLine(p)].filter(Boolean).join(' · ')}</span>` : ''}</button>`).join('')}</div>`
         : `<div class="empty"><b>${S.cat === 'all' ? 'Your closet is empty' : 'No ' + S.cat + ' yet'}</b>Add your first piece with + add photos.</div>`;
       h += `<button class="fab" data-add="closet">+ add photos</button>`;
     } else if (S.sec === 'wish') {
@@ -187,7 +190,7 @@ const V = {
         const a = wl(s).map(P).filter(Boolean), p = a[a.length - 1], w = a.some(q => q.sec === 'wish'); return `<button class="rl${w ? ' w' : ''}" data-slot="${s}" aria-label="Choose ${s}">${p ? pic(p) : '<span class="sub">+</span>'}${a.length > 1 ? `<i class="ac">+${a.length - 1}</i>` : ''}${w ? '<i class="wt">wish</i>' : ''}<small>${s}</small></button>`; }).join('')}</div></div>
       ${S.cur && worn().includes(S.cur) ? `<div class="zr"><span>${esc((P(S.cur) || {}).name || '')}</span><button class="sm" data-z="back">to back</button><button class="sm" data-z="front">to front</button></div>` : ''}
       <div class="lg">${wishes.length ? `<span><i></i>from your wishlist${cost ? ' · ' + money(cost) + ' to make this look' : ''}</span>` : '<span>drag to move · pinch to size · twist to turn</span>'}${Object.keys(S.fit).length ? '<button class="lnk" data-refit>reset fit</button>' : ''}</div>
-      ${feels != null ? `<div class="wx"><b>feels ${feels}°</b> at its coldest today · ${wl('coat').length ? 'coat on ✓' : feels < 52 ? 'add a coat' : 'no coat needed'}</div>` : ''}
+      ${feels != null ? `<div class="wx"><b>feels ${feels}°</b> at its coldest today · ${(() => { const l = wl('coat').map(id => layerOf(P(id))); return feels <= 50 ? (l.includes('heavy') ? 'heavy layer on ✓' : l.length ? 'light layer on · add a heavy one' : 'add a heavy coat') : feels <= 58 ? (l.length ? 'layer on ✓' : 'add a light layer') : l.includes('heavy') ? 'heavy layer on · you may be warm' : 'no coat needed'; })()}</div>` : ''}
       <div class="btns"><button class="p" data-save>Save outfit</button><button data-planfit>Plan for…</button></div>`;
   },
   outfits() {
@@ -198,10 +201,10 @@ const V = {
     let h = '';
     for (let i = 0; i < 14; i++) {
       const ds = dayStr(i), d = dayOf(ds), pl = S.d.plan.find(x => x.day === ds), o = pl && S.d.outfits.find(x => x.id === pl.outfit), f = S.wx[ds];
-      const cold = o && f != null && f < 50 && !o.pieces.some(id => P(id) && P(id).cat === 'outer');
+      const lay = o ? o.pieces.map(id => layerOf(P(id))).filter(Boolean) : [], cold = o && f != null && (f <= 50 ? !lay.includes('heavy') : f <= 58 && !lay.length);
       h += `<button class="pl${i ? '' : ' on'}" data-day="${ds}"><span class="dt"><i>${d.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase()}</i><s>${d.getDate()}</s></span>
         <span class="mini">${o ? o.pieces.map(id => pic(P(id))).join('') : '<span class="sub">+ plan an outfit</span>'}</span>
-        <span class="f">${o ? `<span style="font-weight:600">${esc(o.name)}</span><br>` : ''}${f != null ? `<b>${f}°</b> <span class="sub">feels</span>` : ''}${cold ? '<br><span class="warn">add a layer</span>' : ''}</span></button>`;
+        <span class="f">${o ? `<span style="font-weight:600">${esc(o.name)}</span><br>` : ''}${f != null ? `<b>${f}°</b> <span class="sub">feels</span>` : ''}${cold ? `<br><span class="warn">${f <= 50 ? (lay.length ? 'add a heavy layer' : 'add a heavy coat') : 'add a light layer'}</span>` : ''}</span></button>`;
     }
     return h + '<p class="pad soft mono" style="font-size:12px">// feels-like is the coldest of the day at home</p>' + feelStrip();
   }
@@ -470,6 +473,7 @@ function pieceSheet(p, sec) {
     <label class="fld"><span>name</span><input id="name" value="${esc(draft.name || '')}" placeholder="cream knit"></label>
     <div class="two"><label class="fld"><span>category</span><select id="cat">${CATS.map(c => `<option${c === draft.cat ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
     <label class="fld"><span>section</span><select id="sec">${SECS.filter(x => x[0] !== 'wash').map(([k, n]) => `<option value="${k}"${k === s ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
+    <div class="fld" id="layrow" ${draft.cat === 'outer' ? '' : 'hidden'}><span>layer</span><div class="seg lseg">${['light', 'heavy'].map(k => `<button type="button" data-lyr="${k}" class="${layerOf({ ...draft, cat: 'outer' }) === k ? 'on' : ''}">${k}</button>`).join('')}</div></div>
     <div id="outf" ${s === 'out' ? '' : 'hidden'}><div class="two"><label class="fld"><span>sell, donate or gift</span><select id="kind">${['sell', 'donate', 'gift'].map(k => `<option${k === (draft.kind || 'sell') ? ' selected' : ''}>${k}</option>`).join('')}</select></label>
       <label class="fld"><span>size</span><input id="size" value="${esc(draft.size || '')}"></label></div></div>
     ${s === 'wish' ? `<label class="fld"><span>your size (stock alerts follow this size)</span><input id="wsize" value="${esc(draft.size || '')}" placeholder="M, 38, 27…" autocapitalize="characters"></label>` : ''}
@@ -518,6 +522,8 @@ function pieceSheet(p, sec) {
   if ($('#tobuy')) $('#tobuy').onclick = () => buySheet(p);
   if ($('#towash')) $('#towash').onclick = async () => { const on = !inWash(p.id); await post('wash', { ids: [p.id], on }); await load(); close(); draw(); toast(on ? 'In the wash' : 'Clean'); };
   $('#savep').onclick = savePiece;
+  $('#sheetIn').querySelectorAll('[data-lyr]').forEach(b => b.onclick = () => { $('#sheetIn').querySelectorAll('[data-lyr]').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#cat').addEventListener('change', () => { $('#layrow').hidden = $('#cat').value !== 'outer'; if (!$('#layrow .on')) { const g = layerOf({ name: $('#name').value, cat: 'outer' }); $('#sheetIn').querySelector(`[data-lyr="${g}"]`).classList.add('on'); } });
   if ($('#delp')) $('#delp').onclick = () => { $('#delc').innerHTML = `<p class="sub" style="margin:10px 0 6px">Delete ${esc(p.name)} and its photo? This can’t be undone.</p><button class="big p" id="delok" type="button">Yes, delete it</button>`;
     $('#delok').onclick = async () => { await api('piece/' + p.id, { method: 'DELETE' }); await load(); close(); draw(); toast('Deleted'); }; };
 }
@@ -546,7 +552,7 @@ async function savePiece() {
   const name = v('name'); if (!name) { $('#perr').textContent = 'Give it a name.'; return; }
   $('#savep').disabled = true; $('#perr').textContent = 'Saving…';
   try {
-    const sec = v('sec'), body = { id: draft.id, name, cat: v('cat'), sec, kind: sec === 'out' ? v('kind') : null, size: (sec === 'wish' ? v('wsize') : v('size')) || null, shop: v('shop') || null, price: v('price') || null,
+    const sec = v('sec'), body = { id: draft.id, name, cat: v('cat'), sec, layer: v('cat') === 'outer' ? ($('#layrow .on') || {}).dataset?.lyr || null : null, kind: sec === 'out' ? v('kind') : null, size: (sec === 'wish' ? v('wsize') : v('size')) || null, shop: v('shop') || null, price: v('price') || null,
       note: v('note') || (draft.note && /^https:/.test(draft.note) ? draft.note : null), color: draft.color || null, url: draft.url || null, photo: draft.photo || null };
     const { id } = await post('piece', body);
     let got = null;
@@ -773,7 +779,7 @@ function importSheet(d) {
     for (const x of pick) {
       $('#impgo').textContent = `Adding ${done + 1} of ${pick.length}…`;
       try {
-        const body = { name: String(x.name).slice(0, 120), cat: CATS.includes(x.cat) ? x.cat : 'tops', sec: wish ? 'wish' : 'closet', url: x.url || null, shop: x.shop || null, price: x.price || null, size: x.size || null, note: x.bought ? 'bought ' + x.bought : null };
+        const body = { name: String(x.name).slice(0, 120), cat: CATS.includes(x.cat) ? x.cat : 'tops', sec: wish ? 'wish' : 'closet', url: x.url || null, shop: x.shop || null, price: x.price || null, size: x.size || null, layer: x.layer === 'heavy' || x.layer === 'light' ? x.layer : null, note: x.bought ? 'bought ' + x.bought : null };
         const { id } = await post('piece', body);
         if (x.image) try { const r = await post('cutout', { id, url: x.image }); await ensureCut(r.key, r); await post('piece', { ...body, id, photo: r.key });
           const parts = !wish && partsFor(body); if (parts) await isolate(r.key, parts, t => $('#impgo').textContent = `${done + 1} of ${pick.length}: ${t}`).catch(() => {});

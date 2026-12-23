@@ -198,7 +198,7 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .pa{display:contents}.pa[hidden]{display:none}
 
 /* wear count on closet tiles (12/21) */
-.cell .wc{display:block;font:11px 'JetBrains Mono',monospace;color:var(--mut);margin-top:2px}
+.cell .wc{display:block;font:11px 'JetBrains Mono',monospace;color:var(--mut);margin:2px 0 0;padding:0;width:auto;background:none;border-radius:0}
 
 /* how getting dressed felt */
 .fd{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px;border:1.5px solid var(--acc)}
@@ -222,3 +222,6 @@ main{flex:1;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
 .pick .sw{flex:none;margin:11px 0}
 .pick button>span:last-child{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.2;width:100%;text-align:center;word-break:break-word}
 .pick .wt{top:3px;right:3px}
+
+/* 12/22 light / heavy layer for coats and jackets */
+.lseg{display:flex;width:200px;padding:0}.lseg button{flex:1}

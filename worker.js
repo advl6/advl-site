@@ -66,7 +66,7 @@ function schema(env) {
     `CREATE TABLE IF NOT EXISTS watch (id TEXT PRIMARY KEY, price REAL, was REAL, cur TEXT, low REAL, high REAL, stock TEXT, size_stock TEXT, ev TEXT, evt INTEGER, checked INTEGER, err TEXT)`,
     `CREATE TABLE IF NOT EXISTS hist (id TEXT, t INTEGER, price REAL)`,
     `CREATE TABLE IF NOT EXISTS wears (id TEXT, day TEXT, PRIMARY KEY (id, day))`
-  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE plan ADD COLUMN feel INTEGER').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN src TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN good INTEGER').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN via TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN washed TEXT').run().catch(() => {})).catch(e => { ready[u] = null; throw e; });
+  ].map(q => env.DB.prepare(q))).then(() => env.DB.prepare('ALTER TABLE outfits ADD COLUMN fit TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE plan ADD COLUMN feel INTEGER').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN src TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN good INTEGER').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE watch ADD COLUMN via TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN washed TEXT').run().catch(() => {})).then(() => env.DB.prepare('ALTER TABLE pieces ADD COLUMN layer TEXT').run().catch(() => {})).catch(e => { ready[u] = null; throw e; });
 }
 const kvGet = async (env, k) => (await env.DB.prepare('SELECT v FROM kv WHERE k=?').bind(k).first())?.v ?? null;
 const kvSet = (env, k, v) => env.DB.prepare('INSERT INTO kv (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').bind(k, v).run();
@@ -274,9 +274,9 @@ async function closet(request, env, url) {
       watch: Object.fromEntries(wa.results.map(r => [r.id, r])), hist, wears: Object.fromEntries(wr.map(r => [r.id, { n: r.n, total: r.total }])), fx: await fxRates(genv).catch(() => null) });
   }
   if (path === 'piece' && M === 'POST') {
-    const b = await body(), id = b.id || rid(9), f = ['name', 'cat', 'sec', 'kind', 'note', 'color', 'photo', 'shop', 'price', 'url', 'size', 'src'].map(k => b[k] == null ? null : String(b[k]).slice(0, k === 'note' ? 2000 : 600));
-    await DB.prepare(`INSERT INTO pieces (id,name,cat,sec,kind,note,color,photo,shop,price,url,size,src,created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET name=excluded.name,cat=excluded.cat,sec=excluded.sec,kind=excluded.kind,note=excluded.note,color=excluded.color,photo=excluded.photo,shop=excluded.shop,price=excluded.price,url=excluded.url,size=excluded.size,src=COALESCE(excluded.src,pieces.src)`)
+    const b = await body(), id = b.id || rid(9), f = ['name', 'cat', 'sec', 'kind', 'note', 'color', 'photo', 'shop', 'price', 'url', 'size', 'src', 'layer'].map(k => b[k] == null ? null : String(b[k]).slice(0, k === 'note' ? 2000 : 600));
+    await DB.prepare(`INSERT INTO pieces (id,name,cat,sec,kind,note,color,photo,shop,price,url,size,src,layer,created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name,cat=excluded.cat,sec=excluded.sec,kind=excluded.kind,note=excluded.note,color=excluded.color,photo=excluded.photo,shop=excluded.shop,price=excluded.price,url=excluded.url,size=excluded.size,src=COALESCE(excluded.src,pieces.src),layer=COALESCE(excluded.layer,pieces.layer)`)
       .bind(id, ...f, Date.now()).run();
     return J({ id });
   }
