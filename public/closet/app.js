@@ -754,7 +754,7 @@ function settings() {
   if (S.d.owner) invWire();
   if ($('#feedon')) $('#feedon').onchange = async () => { try { const r = await post('prefs', { feed: $('#feedon').checked }); S.d.prefs = r.prefs; $('#fdmsg').textContent = r.prefs.feed ? 'On. The widget can show today’s outfit and wishlist.' : 'Off. The widget shows nothing.'; } catch (e) { $('#fdmsg').textContent = 'Couldn’t save. Try again.'; } };
   ['mon', 'mtime', 'wmode', 'wtime', 'xon', 'xtime'].forEach(id => $('#' + id) && ($('#' + id).onchange = savePrefs));
-  if ($('#xtest')) $('#xtest').onclick = async () => { try { const r = await post('wx/test'); toast(r.sent ? 'Weather sent' : 'Not sent. Turn reminders on first.'); } catch (e) { toast('Couldn’t get the weather. Try again.'); } };
+  if ($('#xtest')) $('#xtest').onclick = async () => { try { const r = await post('wx/test'); toast(pushMsg(r, 'Weather sent')); } catch (e) { toast('Couldn’t get the weather: ' + (e.message || 'try again')); } };
   $('#mefile').onchange = async e => { const f = e.target.files[0]; if (!f) return; draft = {}; await takePhotoTo(f); };
   $('#signout').onclick = async () => { await post('logout'); close(); gate('login'); };
 }
@@ -797,16 +797,19 @@ async function takePhotoTo(f) {
   const r = await api('photo/me-' + Date.now().toString(36), { method: 'PUT', body: draft._blob, headers: { 'content-type': draft._type } });
   await post('me-photo', { key: r.key }); await load(); close(); S.tab = 'try on'; S.mode = 'photo'; draw(); toast('Your photo is in try on');
 }
+/* what happened to a test notification, in words (12/23: the morning weather wasn't arriving) */
+const pushMsg = (r, ok) => r.sent ? ok + (r.total > 1 ? ` to ${r.sent} of ${r.total} devices` : '') : !r.total ? 'No device is signed up. Settings ⋯ › Turn on reminders.' : 'Not sent: ' + ((r.fails || [])[0] ? `${r.fails[0].why || 'error'}${r.fails[0].s ? ' (' + r.fails[0].s + ')' : ''}` : 'unknown') + '. Tap Turn on reminders again.';
 async function pushOn() {
   try {
-    if (S.d.subs) { const r = await post('push/test'); toast(r.sent ? 'Test sent' : 'Not sent. Turn reminders on again.'); if (r.sent) return; }
+    if (S.d.subs) { const r = await post('push/test'); toast(pushMsg(r, 'Test sent')); if (r.sent) return; }
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) { toast('This phone can’t get reminders here'); return; }
     if (await Notification.requestPermission() !== 'granted') { toast('Notifications are off for this app'); return; }
     const reg = await navigator.serviceWorker.ready, { key } = await api('push/key');
     const k = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((key.length + 3) % 4)), c => c.charCodeAt(0));
+    const old = await reg.pushManager.getSubscription(); if (old) await old.unsubscribe().catch(() => {});   // start fresh: a stale sign-up is the usual reason nothing arrives
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: k });
-    await post('push/sub', { sub: sub.toJSON() }); await load(); close(); toast('Reminders are on');
-  } catch (e) { toast('Couldn’t turn reminders on. Try again.'); }
+    await post('push/sub', { sub: sub.toJSON() }); const t = await post('push/test'); await load(); close(); toast(t.sent ? 'Reminders are on. A test is on its way.' : pushMsg(t, ''));
+  } catch (e) { toast('Couldn’t turn reminders on: ' + (e.message || 'try again')); }
 }
 function listing(p) {
   return [p.name, p.note, p.size ? 'Size: ' + p.size : '', p.price ? 'Price: ' + priceText(p.price) : ''].filter(Boolean).join('\n');

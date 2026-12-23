@@ -440,8 +440,8 @@ async function closet(request, env, url) {
     await DB.prepare('INSERT INTO subs (endpoint,sub,created) VALUES (?,?,?) ON CONFLICT(endpoint) DO UPDATE SET sub=excluded.sub').bind(s.endpoint, JSON.stringify(s), Date.now()).run();
     return J({ ok: true });
   }
-  if (path === 'wx/test' && M === 'POST') return J({ sent: await wxBrief(env) });
-  if (path === 'push/test' && M === 'POST') return J({ sent: await pushAll(env, { title: 'advl closet', body: 'Reminders are on. Each morning you\u2019ll get a check-in here.', url: '/closet/' }) });
+  if (path === 'wx/test' && M === 'POST') return J(await wxBrief(env, true));
+  if (path === 'push/test' && M === 'POST') return J(await pushAll(env, { title: 'advl closet', body: 'Reminders are on. Each morning you\u2019ll get a check-in here.', url: '/closet/' }, true));
   return J({ error: 'not found' }, 404);
 }
 
@@ -765,16 +765,19 @@ async function sendPush(env, sub, payload) {
   const rs = new Uint8Array([0, 0, 16, 0]);
   const res = await fetch(sub.endpoint, { method: 'POST', body: cat(salt, rs, new Uint8Array([65]), asPub, ct),
     headers: { 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '43200', urgency: 'normal', authorization: `vapid t=${jwt}, k=${v.pub}` } });
+  if (res.status >= 300) { const t = (await res.text().catch(() => '')).slice(0, 200); sendPush.last = { s: res.status, why: (t.match(/"reason"\s*:\s*"([^"]+)/) || [])[1] || t.replace(/<[^>]+>/g, ' ').trim().slice(0, 80), host: ep.host }; console.log('push failed', res.status, ep.host, t); }
   return res.status;
 }
-async function pushAll(env, payload) {
-  const rows = (await env.DB.prepare('SELECT * FROM subs').all()).results; let sent = 0;
+async function pushAll(env, payload, report) {
+  const rows = (await env.DB.prepare('SELECT * FROM subs').all()).results; let sent = 0; const fails = [];
   for (const r of rows) {
-    const s = await sendPush(env, JSON.parse(r.sub), payload).catch(() => 0);
-    if (s === 404 || s === 410) await env.DB.prepare('DELETE FROM subs WHERE endpoint=?').bind(r.endpoint).run();
+    sendPush.last = null;
+    const s = await sendPush(env, JSON.parse(r.sub), payload).catch(e => { sendPush.last = { s: 0, why: String(e && e.message || e).slice(0, 80) }; console.log('push error', e); return 0; });
+    if (s === 404 || s === 410) { await env.DB.prepare('DELETE FROM subs WHERE endpoint=?').bind(r.endpoint).run(); fails.push({ s, why: 'this device’s sign-up expired' }); }
     else if (s >= 200 && s < 300) sent++;
+    else fails.push(sendPush.last || { s });
   }
-  return sent;
+  return report ? { sent, total: rows.length, fails } : sent;
 }
 /* each morning (cron in wrangler.jsonc): ask about yesterday's planned outfit, or what she wore if nothing was planned */
 /* notification times (settings ⋯): kept in kv 'prefs'; times are HH:MM in Los Angeles, checked every 15 minutes */
@@ -828,10 +831,10 @@ async function wishRoundup(env) {
 }
 /* the morning weather (12/22, Ariana: every morning at 6:30, now and later temperatures, wind chill, rain or not, suggested layers).
    Same spot as the plan's feels-like (Hyde & Post, San Francisco), from Open-Meteo. Wording is ours, for her to replace. */
-async function wxBrief(env) {
+async function wxBrief(env, report) {
   const u = 'https://api.open-meteo.com/v1/forecast?latitude=37.79&longitude=-122.42&current=temperature_2m,apparent_temperature,wind_speed_10m'
     + '&hourly=temperature_2m,apparent_temperature,precipitation_probability,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FLos_Angeles&forecast_days=1';
-  const j = await (await fetch(u)).json(), H = j.hourly, c = j.current; if (!H || !c) return 0;
+  const j = await (await fetch(u)).json(), H = j.hourly, c = j.current; if (!H || !c) return report ? { sent: 0, total: 0, fails: [{ s: 0, why: 'no weather from Open-Meteo' }] } : 0;
   const R = n => Math.round(n), hr = i => { const h = +H.time[i].slice(11, 13); return (h % 12 || 12) + (h < 12 ? ' AM' : ' PM'); };
   const day_ = H.time.map((t, i) => i).filter(i => { const h = +H.time[i].slice(11, 13); return h >= 7 && h <= 21; });
   const hi = day_.reduce((a, i) => H.temperature_2m[i] > H.temperature_2m[a] ? i : a, day_[0]);
@@ -843,7 +846,7 @@ async function wxBrief(env) {
   if (rp >= 50) L.push('rain jacket or umbrella'); else if (rp >= 30) L.push('maybe an umbrella');
   if (wind >= 15) L.push('something windproof');
   const body = `High ${R(H.temperature_2m[hi])}° at ${hr(hi)}${eve >= 0 ? ` · ${R(H.temperature_2m[eve])}° at 6 PM` : ''} · wind up to ${R(wind)} mph, feels as low as ${R(lo)}°. ${rain}\nLayers: ${L.join(', ')}${top - lo >= 12 ? ' (one to take off midday)' : ''}.`;
-  return pushAll(env, { title: `${R(c.temperature_2m)}° now · feels like ${R(c.apparent_temperature)}°`, body, url: '/closet/#plan' });
+  return pushAll(env, { title: `${R(c.temperature_2m)}° now · feels like ${R(c.apparent_temperature)}°`, body, url: '/closet/#plan' }, report);
 }
 async function morning(env) {
   await schema(env);
