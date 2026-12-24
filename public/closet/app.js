@@ -27,7 +27,7 @@ const wl = s => [].concat(S.wear[s] || []).filter(Boolean);
 const worn = () => [...Object.keys(S.wear).flatMap(wl), ...S.acc].filter(Boolean);
 const HOME = { lat: 37.79, lon: -122.42 };  // Hyde & Post, for the feels-like in plan
 
-const S = { tab: 'closet', sec: 'closet', cat: 'all', out: 'sell', mode: 'wire', wear: {}, acc: [], fit: {}, fitId: null, d: null, wx: {} };
+const S = { tab: 'closet', sec: 'closet', cat: 'all', out: 'sell', mode: 'sketch', wear: {}, acc: [], fit: {}, fitId: null, d: null, wx: {} };
 const P = id => S.d.pieces.find(p => p.id === id);
 const pic = (p, cls = 'ph') => p && p.photo ? `<img class="${cls}" src="/api/closet/photo/${esc(p.photo.slice(2))}" alt="${esc(p.name)}" loading="lazy" decoding="async">` : p && /^https:/.test(p.src || '') ? `<img class="${cls}" src="${esc(p.src)}" alt="${esc(p.name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : `<span class="sw" style="background:${esc(p && p.color || '#E0D3BA')}" aria-label="${esc(p ? p.name : '')}"></span>`;
 const inWash = id => S.d.wash.some(w => w.id === id);
@@ -180,10 +180,10 @@ const V = {
     const accLay = id => { const p = P(id); if (!p) return ''; const [top, w, hgt, left] = accPos(p);
       return `<div class="lay acc${p.sec === 'wish' ? ' w' : ''}${S.cur === p.id ? ' cur' : ''}" data-lay="${p.id}" style="top:${top}%;width:${w}%;height:${hgt}%;${left != null ? `left:${left}%;` : ''}z-index:${zOf(p.id)};transform:${fitT(S.fit[p.id])}">${pic(p)}</div>`; };
     const wishes = worn().map(P).filter(p => p && p.sec === 'wish'), cost = wishes.reduce((n, p) => { const w = (S.d.watch || {})[p.id] || {}, q = priceParse(p.price); return n + ((w.price != null ? toUSD(w.price, w.cur) : q ? toUSD(q.n, q.cur) : 0) || 0); }, 0);
-    const body = S.mode === 'photo' && S.d.me ? `<img src="/api/closet/photo/${esc(S.d.me.slice(2))}" alt="your photo">` : doll();
+    const body = S.mode === 'photo' && S.d.me ? `<img src="/api/closet/photo/${esc(S.d.me.slice(2))}" alt="your photo">` : S.mode === 'sketch' ? sketchDoll() : doll();
     const order = ['bottom', 'shoes', 'top', 'coat', 'bag'];
     const feels = S.wx[dayStr(0)];
-    return `<div class="tz"><div class="seg" style="padding:0;width:180px">${['wire', 'photo'].map(m => `<button class="${m === S.mode ? 'on' : ''}" data-mode="${m}">${m}</button>`).join('')}</div><span class="sub">tap the rail to swap</span></div>
+    return `<div class="tz"><div class="seg" style="padding:0;width:222px">${['wire', 'sketch', 'photo'].map(m => `<button class="${m === S.mode ? 'on' : ''}" data-mode="${m}">${m}</button>`).join('')}</div><span class="sub">tap the rail to swap</span></div>
       <div class="stage"><div class="doll" id="doll"><div class="base">${body}</div>${order.map(lay).join('')}${S.acc.map(accLay).join('')}</div>
       <div class="rail">${slots.map(s => { if (s === 'accessories') { const a = S.acc.map(P).filter(Boolean), w = a.some(p => p.sec === 'wish');
           return `<button class="rl${w ? ' w' : ''}" data-slot="accessories" aria-label="Choose accessories">${a.length ? pic(a[0]) : '<span class="sub">+</span>'}${a.length > 1 ? `<i class="ac">+${a.length - 1}</i>` : ''}${w ? '<i class="wt">wish</i>' : ''}<small>accessories</small></button>`; }
@@ -433,6 +433,35 @@ async function keepColour(p) {
     } catch (e) { $('#kcok').disabled = false; toast('Couldn’t save. Try again.'); }
   };
   draw0();
+}
+
+/* sketch doll (12/24, Ariana: the fashion-sketch figure from her wedding boards): faceless croquis, light skin, strawberry blonde hair darker at the root,
+   in a pale sand slip; same 170 x 500 frame and landmarks as the wireframe, so pieces land in the same places */
+function sketchDoll() {
+  const SK = '#F0D2BF', INK = '#3A2F25', SLIP = '#DDD3BC';
+  const sym = pts => 'M' + pts.map(([x, y]) => `${(85 + x).toFixed(1)} ${y}`).join(' L') + ' L' + pts.slice().reverse().map(([x, y]) => `${(85 - x).toFixed(1)} ${y}`).join(' L') + 'Z';
+  const torso = sym([[0, 80], [8, 79], [30, 86], [36, 92], [33, 112], [27, 132], [22, 152], [26, 175], [32, 198], [32, 214], [20, 232], [0, 236]]);
+  const leg = s => `M${85 + s * 3} 232 Q${85 + s * 32} 214 ${85 + s * 31} 232 Q${85 + s * 30} 290 ${85 + s * 22} 330 Q${85 + s * 19} 400 ${85 + s * 14} 462 L${85 + s * 8} 462 Q${85 + s * 7} 400 ${85 + s * 6} 332 Q${85 + s * 4} 290 ${85 + s * 3} 236 Z`;
+  const foot = s => `M${85 + s * 15} 460 Q${85 + s * 17} 476 ${85 + s * 15} 486 L${85 + s * 7} 486 Q${85 + s * 6} 474 ${85 + s * 8} 460 Z`;
+  const arm = s => `M${85 + s * 34} 88 Q${85 + s * 46} 96 ${85 + s * 46} 120 Q${85 + s * 48} 160 ${85 + s * 50} 212 L${85 + s * 43} 212 Q${85 + s * 40} 160 ${85 + s * 36} 124 Q${85 + s * 33} 110 ${85 + s * 30} 104 Z`;
+  const hand = s => `<ellipse cx="${85 + s * 47}" cy="224" rx="5" ry="12" />`;
+  const slip = sym([[0, 104], [14, 100], [29, 104], [27, 132], [22, 152], [26, 175], [32, 198], [33, 248], [0, 250]]);
+  const hairBack = `M66 30 Q64 6 85 6 Q106 6 104 30 Q110 60 112 100 Q114 140 108 172 Q100 160 98 120 Q96 96 85 92 Q74 96 72 120 Q70 160 62 172 Q56 140 58 100 Q60 60 66 30 Z`;
+  const cap = `M66 34 Q64 8 85 8 Q106 8 104 34 Q100 18 85 16 Q70 18 66 34 Z`;
+  return `<svg viewBox="0 0 170 500" aria-label="Sketch figure"><defs>
+    <linearGradient id="sdh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A8643A"/><stop offset=".45" stop-color="#CF8A55"/><stop offset="1" stop-color="#E9B680"/></linearGradient>
+    <filter id="sdw" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".06" numOctaves="3" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="3.2" result="d"/><feGaussianBlur in="d" stdDeviation=".35"/></filter>
+    <filter id="sdp"><feTurbulence type="fractalNoise" baseFrequency=".09" numOctaves="2" seed="3"/><feDisplacementMap in="SourceGraphic" scale="1.3"/></filter></defs>
+    <path d="${hairBack}" fill="url(#sdh)" filter="url(#sdw)"/>
+    <g fill="${SK}" filter="url(#sdw)"><path d="M78 56 L78 82 L92 82 L92 56 Z"/><ellipse cx="85" cy="36" rx="18" ry="25"/><path d="${torso}"/><path d="${leg(-1)}"/><path d="${leg(1)}"/><path d="${foot(-1)}"/><path d="${foot(1)}"/><path d="${arm(-1)}"/><path d="${arm(1)}"/>${hand(-1)}${hand(1)}</g>
+    <path d="${slip}" fill="${SLIP}" filter="url(#sdw)"/>
+    ${[-1, 1].map(s => `<path d="M${85 + s * 12} 14 Q${85 + s * 22} 26 ${85 + s * 19} 52 Q${85 + s * 21} 74 ${85 + s * 27} 96 Q${85 + s * 32} 124 ${85 + s * 26} 156 Q${85 + s * 22} 130 ${85 + s * 19} 104 Q${85 + s * 14} 80 ${85 + s * 15} 56 Q${85 + s * 15} 34 ${85 + s * 9} 22 Z" fill="url(#sdh)" filter="url(#sdw)"/>`).join('')}
+    <path d="${cap}" fill="url(#sdh)" filter="url(#sdw)"/>
+    <g fill="none" stroke="${INK}" stroke-width=".8" stroke-linecap="round" filter="url(#sdp)">
+      <path d="M67 38 Q68 58 85 61 Q102 58 103 38"/><path d="M78 60 L78 80 M92 60 L92 80"/>
+      <path d="${arm(-1)}"/><path d="${arm(1)}"/><path d="${leg(-1)}"/><path d="${leg(1)}"/><path d="${foot(-1)}"/><path d="${foot(1)}"/>
+      <path d="M78 80 Q64 82 51 88 M92 80 Q106 82 119 88"/><path d="${slip}" stroke-width=".6" opacity=".7"/>
+    </g></svg>`;
 }
 
 function doll() {
