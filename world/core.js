@@ -4,6 +4,8 @@ let onmessage = null; const LIVE = { watched: () => false };
 /* The world's living logic. No drawing here, and no page: it runs the same in a browser worker or on the PC by itself.
    24 ticks are one world day. One world day is one minute out here. */
 const TPD = 24, YEAR = 360, G0 = .5144; /* half again as much ground as the first world had (.42) */
+/* three times as wide as first planned (Ariana's pick, Dec 27) */
+const WIDE = 3;
 /* the map under the world. It gets wider as the world does. */
 let GN = 128, SPAN = 2.4, HALF = 1.2;
 const MAXN = 320, setMap = (n, span) => { GN = n; SPAN = span; HALF = span / 2; };
@@ -238,8 +240,8 @@ const Voices = {
 
 /* ---------- the world ---------- */
 class World {
-  constructor(seed) {
-    this.s = (seed >>> 0) || 1; this.seed = this.s; this.t = 0; this.g = G0; this.slow = 0; this.id = 1; this.homeId = 0; this.rose = 0; this.sl = [0, 0, 0]; this.sr = [0, 0, 0]; this.sf = new Array(11).fill(0); this.wait = 0; this.wait0 = 0; this.meals = 0; this.skill = { n: 0, knows: 0, raw: 0 }; setMap(128, 2.4); this.n = GN; this.span = SPAN;
+  constructor(seed, K) {
+    this.s = (seed >>> 0) || 1; this.seed = this.s; this.t = 0; this.K = K || WIDE; this.g = G0 * this.K; this.slow = 0; this.id = 1; this.homeId = 0; this.rose = 0; this.sl = [0, 0, 0]; this.sr = [0, 0, 0]; this.sf = new Array(11).fill(0); this.wait = 0; this.wait0 = 0; this.meals = 0; this.skill = { n: 0, knows: 0, raw: 0 }; { const n = Math.min(MAXN, 128 + 16 * Math.max(0, Math.ceil((1.16 * this.g * 2 / 2.4 * 128 - 128) / 16))); setMap(n, Math.max(n / 128 * 2.4, 2.33 * this.g)); } this.n = GN; this.span = SPAN;
     this.F = new Float32Array(GN * GN); this.P = new Float32Array(GN * GN); this.TR = new Float32Array(GN * GN); this.RE = new Float32Array(GN * GN); this.OLD = new Float32Array(GN * GN); this.DW = new Float32Array(GN * GN); this.LG = new Float32Array(GN * GN); this.ST = []; this.Q = new Float32Array(GN * GN);
     this.folk = []; this.words = {}; this.log = []; this.base = {}; this.baseN = 0; this.yours = {}; this.met = {}; this.pairs = {}; this.eye = null; this.glow = null; this.second = 0; this.pits = []; this.flora = []; this.plants = []; this.sub = 0; this.after = 0; this.came = 0; this.taste = null; this.sp = []; this.spId = 0; this.next = .60; this.homes = []; this.food = []; this.lost = []; this.pools = []; this.ev = []; this.once = {}; this.cre = [];
     this.wx = { aloft: .3, rain: 0, left: 0, hist: [] }; this.warm = { x: -.2, z: .1, u: .8 }; this.cool = { x: .2, z: 0, u: .2 }; this.ground = { lived: 0, moving: 0, still: 100, dew: 0 };
@@ -276,18 +278,25 @@ class World {
   grown(c) { return cl((this.t - c.born) / (({ snail: 2, dew: .25, pond: 3, cup: .5, drift: .8, deep: 2, speck: .03 }[c.kind] || .4) * YEAR * TPD), 0, 1); }
   of(kind) { return this.cre.filter((c) => c.kind === kind); }
   /* how far it has come, from bare ground to full grown */
-  get u() { return cl((this.g - G0) / (1 - G0), 0, 1); }
+  get u() { return cl((this.q - G0) / (1 - G0), 0, 1); }
+  /* K is how wide this world is against the first plan of it (Ariana, Dec 27: "i'd like the actual scale to be larger"). q is how far it has grown, whatever its scale; the ones who live on it keep their own size */
+  get q() { return this.g / this.K; }
+  get wide() { return Math.pow(this.K, 1.5); }
+  stretch(k) {
+    this.K *= k; this.g *= k; this.widen(); const n = GN; for (const a of ['F', 'P', 'TR', 'RE', 'OLD', 'DW', 'LG']) { const o = this[a], b = new Float32Array(n * n); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const u = (x + .5 - n / 2) / k + n / 2 - .5, v = (y + .5 - n / 2) / k + n / 2 - .5, i = Math.floor(u), j = Math.floor(v), p = u - i, q = v - j, c = j * n + i; b[y * n + x] = (o[c] * (1 - p) + o[c + 1] * p) * (1 - q) + (o[c + n] * (1 - p) + o[c + n + 1] * p) * q; } this[a] = b; }
+    const far = (o, ...K) => { for (const e of K) if (typeof o[e] === 'number') o[e] *= k; }; const packs = []; for (const c of this.cre) { if (c.kind === 'speck') { /* the smallest stay together, they only move with their ground */ let a = packs.find((p) => Math.hypot(p.x - c.x, p.z - c.z) < .15); if (!a) packs.push(a = { x: c.x, z: c.z }); c.x += a.x * (k - 1); c.z += a.z * (k - 1); c.tx = c.x; c.tz = c.z; continue; } far(c, 'x', 'z', 'tx', 'tz'); c.wx = c.wz = null; if (c.m) for (const p of c.m.places) far(p, 'x', 'z'); } for (const v of this.vel.all) far(v, 'x', 'z', 'tx', 'tz'); for (const l of [this.food, this.pools, this.pits, this.plants, [this.warm, this.cool]]) for (const o of l) far(o, 'x', 'z'); for (const h of this.homes) far(h, 'x', 'z', 'wx', 'wz'); for (const e of this.ev) far(e, 'x', 'z'); this.ST = []; this.shelters(); this.reckon();
+  }
   /* a place on its rim, where those from somewhere else come in */
   rim() { const a = this.U() * 6.2832, d = this.g * .86; return [.86 * d * Math.cos(a), .66 * d * Math.sin(a)]; }
   /* the smallest: alive, and hardly more. they gather where it is warm and a little damp, and part in two */
   speck(c) { if (this.U() < .06) c.hold = this.U() < .5 ? 0 : 1; if (c.hold) return; const w = (x, z) => this.warmth(x, z), h = .04; c.an = turn(c.an + this.N() * .5 + 1.2 * (w(c.x + Math.cos(c.an + .8) * h, c.z + Math.sin(c.an + .8) * h) - w(c.x + Math.cos(c.an - .8) * h, c.z + Math.sin(c.an - .8) * h))); if (!this.inside(c.x, c.z, .92)) c.an += turn(Math.atan2(-c.z, -c.x) - c.an) * .3; c.x += Math.cos(c.an) * .0007; c.z += Math.sin(c.an) * .0007; }
   warmth(x, z) { const u = this.heat(x, z); return cl(1 - Math.abs(u - .58) * 2.6, 0, 1) * (.6 + .4 * this.DW[cell(x, z)]); }
   small() {   // once a day
-    const S = this.of('speck'), n = S.length, cap = 190 * Math.pow(this.room, .7), day = this.day;
+    const S = this.of('speck'), n = S.length, cap = Math.min(800, 190 * Math.pow(this.room, .7) * Math.pow(this.K, .6)), day = this.day;
     if (!n) { if (day > 20 && this.U() < .03) { const p = this.spot((x, z) => this.warmth(x, z), 30, .8); this.add('speck', p[0], p[1]); this.first('speck', 'Something very small began to move', p[0], p[1]); } return; }
     for (const m of S) if (this.U() < .034 * (1 - n / cap) * (.35 + .9 * this.warmth(m.x, m.z)) && this.t - m.born > 5 * TPD) { let near = 0; for (const o of S) if (Math.abs(o.x - m.x) + Math.abs(o.z - m.z) < .03) near++; if (near < 7) { const a = this.U() * 6.28, y = this.add('speck', m.x + .009 * Math.cos(a), m.z + .009 * Math.sin(a)); if (!this.inside(y.x, y.z, .95)) { y.x = m.x; y.z = m.z; } } }
     /* where enough of them live, there is something to feed on */
-    if (this.U() < .07 && this.food.filter((q) => !q.own).length < Math.round(6 + 9 * this.u)) { const m = S[(this.U() * n) | 0], k = S.filter((o) => Math.hypot(o.x - m.x, o.z - m.z) < .09).length; if (k >= 4 && this.inside(m.x, m.z, .88) && this.food.every((q) => Math.hypot(q.x - m.x, q.z - m.z) >= .15)) { const T = [0, 0, 0]; for (const q of this.food) T[q.k]++; this.food.push({ x: m.x, z: m.z, am: .03, cap: 1, life: 1, k: T.indexOf(Math.min(...T)), own: 0 }); this.first('food', 'Specks gathered into a place to feed', m.x, m.z); } }
+    if (this.U() < .07 && this.food.filter((q) => !q.own).length < Math.round((6 + 9 * this.u) * this.wide)) { const m = S[(this.U() * n) | 0], k = S.filter((o) => Math.hypot(o.x - m.x, o.z - m.z) < .09).length; if (k >= 4 && this.inside(m.x, m.z, .88) && this.food.every((q) => Math.hypot(q.x - m.x, q.z - m.z) >= .15)) { const T = [0, 0, 0]; for (const q of this.food) T[q.k]++; this.food.push({ x: m.x, z: m.z, am: .03, cap: 1, life: 1, k: T.indexOf(Math.min(...T)), own: 0 }); this.first('food', 'Specks gathered into a place to feed', m.x, m.z); } }
   }
 
   give(c) {   // the quiet effect
@@ -362,7 +371,7 @@ class World {
       s.luck = cl(s.luck * .9995 + .010 * this.N(), -1.6, .7); let fit = 0; for (let k = 0; k < 10; k++) { const p = this.spot(() => 0, 1, .9); fit += this.likes(s, p[0], p[1]) / 10; } s.fit = s.fit == null ? fit : s.fit * .98 + fit * .02;
       const cap = (2 + 26 * Math.pow(1 - s.size, 1.5)) * Math.pow(this.room, .7) * cl(s.fit * 2.6, 0, 1) * Math.exp(s.luck); if (n < cap && this.U() < .012 + .010 * n * (1 - s.size * .6)) { const m = all[(this.U() * n) | 0], p = this.spot((x, z) => this.likes(s, x, z) - Math.hypot(x - m.x, z - m.z) * (s.way === 0 ? 1.2 : 3) - (all.some((o) => Math.hypot(o.x - x, o.z - z) < .022) ? .5 : 0), 14, .92); this.add(s.k, p[0], p[1]); }
     }
-    if (this.g > this.next && live.length < 14 && this.U() < .02) { this.invent(); this.next = Math.max(this.next + (this.g < 1 ? .070 : .035), this.g - .03); }
+    if (this.q > this.next && live.length < 14 && this.U() < .02) { this.invent(); this.next = Math.max(this.next + (this.q < 1 ? .070 : .035), this.q - .03); }
   }
   /* is what they learned worth anything? now and then the same lack is tried from the same spot twice, once with a grown snail's mind and once with a newborn's */
   weigh() {
@@ -397,7 +406,7 @@ class World {
     for (let i = 0; i < GN * GN; i++) { let f = F[i]; f += .021 * P[i] * (1 - f / 1.3); F[i] = f * fade; tot += F[i]; OLD[i] += (F[i] - OLD[i]) * .035; }
     P.fill(0); this.blur(TR, .4); for (let i = 0; i < GN * GN; i++) { TR[i] *= .93; RE[i] *= .90; this.LG[i] += 400 / TPD / YEAR; }
     /* quick while it is young; after that it never stops, only slows: twice as wide takes most of a year out here */
-    this.g += .0000064 * tot * Math.max(0, 1 - this.g / 1.03) / this.g + .00040 * ss(.7, 1, this.g) * Math.min(1, tot / 900) / Math.pow(Math.max(1, this.g), 4); this.slow += .0022 / Math.max(1, this.g); this.widen(); this.shelters(); this.reckon(); if (this.t % 1200 === 0) this.water();
+    tot /= this.wide; const q = this.q; this.g += this.K * (.0000064 * tot * Math.max(0, 1 - q / 1.03) / q + .00040 * ss(.7, 1, q) * Math.min(1, tot / 900) / Math.pow(Math.max(1, q), 4)); this.slow += .0022 / Math.max(1, q); this.widen(); this.shelters(); this.reckon(); if (this.t % 1200 === 0) this.water();
   }
   widen() {
     while (1.16 * this.g > HALF) {
@@ -407,7 +416,7 @@ class World {
     }
   }
   /* how much life the world has room for, against the day it was first full grown */
-  get room() { return Math.pow(Math.max(1, this.g), 1.5); }
+  get room() { return Math.pow(Math.max(1, this.q), 1.5) * this.wide; }
   shelters() {
     const S = new Float32Array(this.F); this.blur(S, 1.5); const pk = [];
     for (let y = 8; y < GN - 8; y++) for (let x = 8; x < GN - 8; x++) { const v = S[y * GN + x]; if (v < .12) continue; let top = true; for (let a = -8; a <= 8 && top; a++) for (let b = -8; b <= 8; b++) if (S[(y + a) * GN + x + b] > v) { top = false; break; } if (top) pk.push([(x + .5) / GN * SPAN - HALF, (y + .5) / GN * SPAN - HALF, v]); }
@@ -450,7 +459,7 @@ class World {
     if ((cnt.pond || 0) < room.pond && this.U() < .02) { const p = this.pools[0]; this.add('pond', p.x, p.z); this.first('pond', 'A pond snail was found in the pool', p.x, p.z); }
     if (!cnt.deep && room.deep && this.U() < .01) { this.add('deep', -.22, .1); this.first('deep', 'Something is living underneath', -.22, .1); }
     /* new ground brings new things to feed on */
-    if (this.g > 1 && this.U() < .05 && this.food.filter((q) => !q.own).length < 15 * this.room) { const p = this.spot((x, z) => (this.inside(x, z, .72) ? 0 : 1) + (this.food.some((q) => Math.hypot(q.x - x, q.z - z) < .17) ? -2 : 0) + .3 * this.U(), 12, .95); if (this.food.every((q) => Math.hypot(q.x - p[0], q.z - p[1]) >= .15)) this.food.push({ x: p[0], z: p[1], am: .2, cap: 1, life: 1, k: (this.U() * 3) | 0, own: 0 }); }
+    if (this.q > 1 && this.U() < .05 && this.food.filter((q) => !q.own).length < 15 * this.room) { const p = this.spot((x, z) => (this.inside(x, z, .72) ? 0 : 1) + (this.food.some((q) => Math.hypot(q.x - x, q.z - z) < .17) ? -2 : 0) + .3 * this.U(), 12, .95); if (this.food.every((q) => Math.hypot(q.x - p[0], q.z - p[1]) >= .15)) this.food.push({ x: p[0], z: p[1], am: .2, cap: 1, life: 1, k: (this.U() * 3) | 0, own: 0 }); }
     this.small(); this.kinds(); this.season(cm); this.sprout(); this.arrive(); for (const p of this.pits) { p.fill = cl(p.fill + p.d * (w.rain * .10 + this.DW[cell(p.x, p.z)] * .02 + .10 * Math.max(0, p.d - .45)) - .006, 0, p.d); p.d -= .0010; } /* a deep one fills from below */ this.pits = this.pits.filter((p) => p.d > .05);
   }
 
@@ -503,20 +512,20 @@ class World {
     const p = this.pools.filter((q) => q.born && q.fill > .5 && this.day - q.born > 1.5 * YEAR)[0];
     if (!this.came && p && this.U() < .02) { const x = p.x + .10, z = p.z + .02; this.came = this.day; this.folk.push(new Inhabitant(this, x, z, 'A')); this.note('Stellari came', 'came', x, z); }
     /* the other form of its kind begins alone, on the far side, once there is six times the ground */
-    if (this.came && !this.second && this.g >= 1.029) { const a = this.folk[0], P = [...this.pools.filter((q) => q.born && q.fill > .3)].map((q) => [q.x + .10, q.z, dist(q, a)]).sort((q, o) => o[2] - q[2])[0]; this.ready = this.ready || this.day; if (P && P[2] > (this.day - this.ready < 2 * YEAR ? .85 : .6) && this.U() < .2) { this.second = this.day; for (let k = 0; k < 40 && !this.inside(P[0], P[1], .86); k++) { P[0] *= .97; P[1] *= .97; } this.folk.push(new Inhabitant(this, P[0], P[1], 'B')); this.note('Limacella came', 'came2', P[0], P[1]); } }
+    if (this.came && !this.second && this.q >= 1.029) { const a = this.folk[0], P = [...this.pools.filter((q) => q.born && q.fill > .3)].map((q) => [q.x + .10, q.z, dist(q, a)]).sort((q, o) => o[2] - q[2])[0]; this.ready = this.ready || this.day; if (P && P[2] > (this.day - this.ready < 2 * YEAR ? .85 : .6) && this.U() < .2) { this.second = this.day; for (let k = 0; k < 40 && !this.inside(P[0], P[1], .86); k++) { P[0] *= .97; P[1] *= .97; } this.folk.push(new Inhabitant(this, P[0], P[1], 'B')); this.note('Limacella came', 'came2', P[0], P[1]); } }
     this.family(); for (let i = this.folk.length - 1; i >= 2; i--) if (this.folk[i].dead && this.t - this.folk[i].dead > YEAR * TPD) this.folk.splice(i, 1);
   }
   part() { const g = this.glow; if (g) { if (g.on && this.t - g.t > 8) g.on = 0; g.s += ((g.on ? 1 : 0) - g.s) * .12; if (!g.on && g.s < .02) this.glow = null; } if (this.sub === 0 && (this.t & 3) === 0) for (const q of this.folk) if (!q.dead && !q.sleep) { this.baseN++; for (const c of this.around(q)) this.base[c] = (this.base[c] || 0) + 1; } for (const q of this.folk) q.part(this); if (++this.sub >= PART) { this.sub = 0; this.tick(); } }
   run(n) { for (let i = 0; i < n; i++) { if (this.folk.length) for (let k = 0; k < PART; k++) this.part(); else this.tick(); } }
   save() { const o = {}; for (const k of Object.keys(this)) { if (k === 'Q') continue; const v = this[k]; o[k] = v instanceof Float32Array ? { f32: Array.from(v, (q) => +q.toFixed(5)) } : v; } return JSON.stringify(o); }
-  static load(s) { const o = JSON.parse(s), w = Object.create(World.prototype); for (const k of Object.keys(o)) w[k] = o[k] && o[k].f32 ? Float32Array.from(o[k].f32) : o[k]; w.folk = (w.folk || []).map((q) => { const n = Object.assign(Object.create(Inhabitant.prototype), q); n.plan = null; n.at = null; n.v = n.v || { say: {}, ear: {}, last: -9 }; n.now = n.now || []; n.words = n.words || []; n.from = n.from || []; n.gen = n.gen || 1; n.mix = n.mix ?? (n.form === 'B' ? 1 : 0); n.name = n.name || (n.form === 'B' ? 'Limacella' : 'Stellari'); if (typeof n.v === 'number') n.v = { say: {}, ear: {}, last: -9 }; return n; }); for (const [k, v] of [['words', {}], ['log', []], ['base', {}], ['yours', {}], ['met', {}], ['pairs', {}]]) w[k] = w[k] || v; w.baseN = w.baseN || 0; w.second = w.second || 0; w.pits = w.pits || []; w.sub = w.sub || 0; w.after = w.after || 0; w.taste = w.taste || [1, .6, .15]; w.flora = w.flora || []; w.plants = w.plants || []; setMap(w.n, w.span); w.Q = new Float32Array(GN * GN); w.ST = w.ST || []; if (!w.LG) w.LG = new Float32Array(GN * GN).fill(w.t / TPD / YEAR); return w; }
+  static load(s) { const o = JSON.parse(s), w = Object.create(World.prototype); for (const k of Object.keys(o)) w[k] = o[k] && o[k].f32 ? Float32Array.from(o[k].f32) : o[k]; w.folk = (w.folk || []).map((q) => { const n = Object.assign(Object.create(Inhabitant.prototype), q); n.plan = null; n.at = null; n.v = n.v || { say: {}, ear: {}, last: -9 }; n.now = n.now || []; n.words = n.words || []; n.from = n.from || []; n.gen = n.gen || 1; n.mix = n.mix ?? (n.form === 'B' ? 1 : 0); n.name = n.name || (n.form === 'B' ? 'Limacella' : 'Stellari'); if (typeof n.v === 'number') n.v = { say: {}, ear: {}, last: -9 }; return n; }); for (const [k, v] of [['words', {}], ['log', []], ['base', {}], ['yours', {}], ['met', {}], ['pairs', {}]]) w[k] = w[k] || v; w.baseN = w.baseN || 0; w.second = w.second || 0; w.pits = w.pits || []; w.sub = w.sub || 0; w.after = w.after || 0; w.taste = w.taste || [1, .6, .15]; w.flora = w.flora || []; w.plants = w.plants || []; setMap(w.n, w.span); w.Q = new Float32Array(GN * GN); w.ST = w.ST || []; w.K = w.K || 1; if (!w.LG) w.LG = new Float32Array(GN * GN).fill(w.t / TPD / YEAR); return w; }
 }
 Object.assign(World.prototype, Voices);
 
 /* keeps the world alive away from the page */
 const LIVE_ = typeof LIVE === 'undefined' ? { watched: () => true } : LIVE; let W = null, rate = 0, acc = 0, last = 0, H = .024, skinAt = -1e9, skinT = 0, fieldAt = -1, statAt = 0, skip = 0, spN = 0, ask = 0;
 const KIND = { snail: 0, dew: 1, pond: 2, cup: 3, drift: 4, deep: 5, speck: 6 };
-function sendSkin() { const s = skin(W, H); skinAt = W.t; skinT = performance.now(); const m = { k: 'skin', n: s.n, span: s.span, pos: s.pos, nor: s.nor, lit: s.lit, idx: s.idx, floor: s.floor, top: s.top, low: s.low, ceil: s.ceil, wet: s.wet, gs: s.gs, slow: W.slow }; postMessage(m, [s.pos.buffer, s.nor.buffer, s.lit.buffer, s.idx.buffer, s.floor.buffer, s.top.buffer, s.low.buffer, s.ceil.buffer]); }
+function sendSkin() { const s = skin(W, H * Math.pow(Math.max(1, W.g / 1.03), .45)); skinAt = W.t; skinT = performance.now(); const m = { k: 'skin', n: s.n, span: s.span, pos: s.pos, nor: s.nor, lit: s.lit, idx: s.idx, floor: s.floor, top: s.top, low: s.low, ceil: s.ceil, wet: s.wet, gs: s.gs, slow: W.slow }; postMessage(m, [s.pos.buffer, s.nor.buffer, s.lit.buffer, s.idx.buffer, s.floor.buffer, s.top.buffer, s.low.buffer, s.ceil.buffer]); }
 function sendField() { fieldAt = W.t; const n = GN * GN, a = new Uint8Array(n * 4), v = []; for (let i = 0; i < n; i += 7) if (W.RE[i] > 0) v.push(W.RE[i]); v.sort((p, q) => p - q); const re = (v[Math.floor(v.length * .96)] || 0) + 1e-5; const hs = W.homes.filter((h) => h.g > .02);
   for (let i = 0; i < n; i++) { const x = ((i % GN + .5) / GN * SPAN - HALF) * .9, z = ((((i / GN) | 0) + .5) / GN * SPAN - HALF) * .9; let r = 0; for (const h of hs) { const d = (x - h.x) * (x - h.x) + (z - h.z) * (z - h.z); if (d < .6) r = Math.max(r, h.g * Math.exp(-d / (.045 + .06 * h.g))); } a[i * 4] = cl(Math.max(r * 1.05, W.F[i] * 2) / 1.2, 0, 1) * 255; a[i * 4 + 1] = cl(W.RE[i] / re / 1.3, 0, 1) * 255; a[i * 4 + 2] = cl(Math.abs(W.F[i] - W.OLD[i]) * 5, 0, 1) * 255; a[i * 4 + 3] = cl(W.DW[i], 0, 1) * 255; } const len = Float32Array.from(W.LG); W.blur(len, 1.1); for (let i = 0; i < n; i++) len[i] = W.hair(Math.max(0, len[i])); postMessage({ k: 'field', t: W.t, len, st: Float32Array.from(W.ST), n: GN, span: SPAN, a, slow: W.slow, gs: W.g / 1.03, food: Float32Array.from(W.food.flatMap((q) => [q.x * .9, q.z * .9, q.am / q.cap, q.k, q.own, W.inside(q.x, q.z, 1) ? 1 : 0])), pits: W.pits.map((p) => [p.x * .9, p.z * .9, p.fill, p.d]), flora: W.flora.map((F) => ({ k: F.k, f: F.f, g: F.g, twin: F.twin, name: F.name, bad: F.bad, feed: F.feed, juice: F.juice })), plants: W.plants.map((p) => [Math.round(p.s * 1e5), p.k, p.x * .9, p.z * .9, p.am, p.s]) }, [a.buffer, len.buffer]); }
 function sendState() {
@@ -558,5 +567,5 @@ function hello() { spN = 0; sendState(); sendField(); sendSkin(); sendState(); s
 onmessage = (e) => { const d = e.data; if (d.k === 'new') { H = d.h; W = new World(d.seed); W.shelters(); sendField(); sendSkin(); sendState(); sendStat(); last = performance.now(); } else if (d.k === 'open') { H = d.h; W = World.load(d.s); spN = 0; sendState(); sendField(); sendSkin(); sendState(); sendStat(); last = performance.now(); } else if (d.k === 'rate') { rate = d.v; sendStat(); } else if (d.k === 'ask') { ask = d.id; if (W) sendStat(); } else if (d.k === 'skip') skip += d.v; else if (!W) return; else if (d.k === 'eye') W.look({ on: d.on, x: d.x / .9, z: d.z / .9, who: d.who }); else if (d.k === 'touch') W.touch(d.x / .9, d.z / .9, d.on); else if (d.k === 'speak') postMessage({ k: 'spoke', L: W.speak(d.text) }); else if (d.k === 'echo') postMessage({ k: 'spoke', L: [{ w: '', p: W.echo(d.s) || [] }] }); else if (d.k === 'grow') { W.run(d.v); sendField(); sendSkin(); sendState(); sendStat(); } };
 
 
-return { World, KIND, one, get W() { return W; }, set W(w) { W = w; ask = 0; spN = w.sp.length; rate = .4; }, handle: (d) => onmessage({ data: d }), stat: sendStat, species: () => { const c = W.sp.length !== spN; spN = W.sp.length; return c; } };
+return { World, WIDE, KIND, one, get W() { return W; }, set W(w) { W = w; ask = 0; spN = w.sp.length; rate = .4; }, handle: (d) => onmessage({ data: d }), stat: sendStat, species: () => { const c = W.sp.length !== spN; spN = W.sp.length; return c; } };
 }

@@ -24,7 +24,7 @@ export class World extends DurableObject {
   /* the newest save that opens; a broken one never ends the world */
   async open() {
     const c = this.get('clock'); if (!c) return; const days = this.sql.exec("SELECT DISTINCT d FROM body WHERE d != 'now' ORDER BY d DESC").toArray().map((r) => r.d);
-    for (const d of ['now', ...days]) try { const s = await this.read(d); if (!s) continue; const w = this.core.World.load(s); if (!w.g || !w.cre) throw new Error('not a world'); this.core.W = w; this.t0 = c.t0; this.w0 = c.w0; this.saidT = this.get('saidT') ?? w.t; if (this.saidT > w.t) this.saidT = w.t; return; } catch (e) { console.log('could not open', d, String(e)); }
+    for (const d of ['now', ...days]) try { const s = await this.read(d); if (!s) continue; let w = this.core.World.load(s); if (!w.g || !w.cre) throw new Error('not a world'); if (w.K < this.core.WIDE) { try { const v = this.core.World.load(s); v.stretch(this.core.WIDE / v.K); w = v; } catch (e) { console.log('could not widen', String(e)); w = this.core.World.load(s); } } this.core.W = w; this.t0 = c.t0; this.w0 = c.w0; this.saidT = this.get('saidT') ?? w.t; if (this.saidT > w.t) this.saidT = w.t; return; } catch (e) { console.log('could not open', d, String(e)); }
   }
   now() { const W = this.core.W; return W.t + (W.sub || 0) / PART; }
   due() { return this.w0 + (Date.now() - this.t0) * RATE - this.now(); }
