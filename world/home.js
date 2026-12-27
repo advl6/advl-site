@@ -91,7 +91,7 @@ export class World extends DurableObject {
     const f = this.get('fails') || { n: 0, t: 0 }; if (f.n >= 5 && Date.now() - f.t < 3600e3) return J({ error: 'wait' }, 429);
     const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(req.headers.get('x-move') || '').trim())))].map((x) => x.toString(16).padStart(2, '0')).join('');
     if (h !== MOVE_HASH) { this.set('fails', { n: Date.now() - f.t > 3600e3 ? 1 : f.n + 1, t: Date.now() }); return J({ error: 'code' }, 403); } const m = this.get('moved'); if (m && Date.now() - m > 864e5) return J({ error: 'done' }, 409);
-    const s = await req.text(); let w; try { w = this.core.World.load(s); if (!w.g || !w.cre || !w.cre.length) throw new Error('empty'); this.core.World.load(w.save()); } catch (e) { return J({ error: 'not a world', detail: String(e) }, 400); }
+    const s = await req.text(); let w; try { w = this.core.World.load(s); if (!w.g || !w.cre || !(w.v >= 2 || w.cre.length)) throw new Error('empty'); this.core.World.load(w.save()); } catch (e) { return J({ error: 'not a world', detail: String(e) }, 400); }
     this.core.W = w; this.t0 = Date.now(); this.w0 = w.t + (w.sub || 0) / PART; this.saidT = w.t; this.bodyV = 0; this.known.clear(); if (!m) this.set('moved', Date.now()); const b = req.headers.get('x-born'); if (b && !isNaN(Date.parse(b))) this.set('born', new Date(b).toISOString()); this.set('saidT', w.t); await this.save(true); await this.ctx.storage.setAlarm(Date.now() + 60e3);
     for (const c of this.live) try { c.close(1012, 'moved'); } catch (e) {} return J({ ok: true, day: w.day, minutes: +(w.t / 24).toFixed(2), born: this.get('born') });
   }

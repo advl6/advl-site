@@ -3,7 +3,7 @@ export function makeCore(postMessage) {
 let onmessage = null; const LIVE = { watched: () => false };
 /* The world's living logic. No drawing here, and no page: it runs the same in a browser worker or on the PC by itself.
    24 ticks are one world day. One world day is one minute out here. */
-const TPD = 24, YEAR = 360, G0 = .42;
+const TPD = 24, YEAR = 360, G0 = .5144; /* half again as much ground as the first world had (.42) */
 /* the map under the world. It gets wider as the world does. */
 let GN = 128, SPAN = 2.4, HALF = 1.2;
 const MAXN = 320, setMap = (n, span) => { GN = n; SPAN = span; HALF = span / 2; };
@@ -241,12 +241,11 @@ class World {
   constructor(seed) {
     this.s = (seed >>> 0) || 1; this.seed = this.s; this.t = 0; this.g = G0; this.slow = 0; this.id = 1; this.homeId = 0; this.rose = 0; this.sl = [0, 0, 0]; this.sr = [0, 0, 0]; this.sf = new Array(11).fill(0); this.wait = 0; this.wait0 = 0; this.meals = 0; this.skill = { n: 0, knows: 0, raw: 0 }; setMap(128, 2.4); this.n = GN; this.span = SPAN;
     this.F = new Float32Array(GN * GN); this.P = new Float32Array(GN * GN); this.TR = new Float32Array(GN * GN); this.RE = new Float32Array(GN * GN); this.OLD = new Float32Array(GN * GN); this.DW = new Float32Array(GN * GN); this.Q = new Float32Array(GN * GN);
-    this.folk = []; this.words = {}; this.log = []; this.base = {}; this.baseN = 0; this.yours = {}; this.met = {}; this.pairs = {}; this.eye = null; this.glow = null; this.second = 0; this.pits = []; this.flora = []; this.plants = []; this.sub = 0; this.after = 0; this.came = 0; this.taste = null; this.sp = []; this.spId = 0; this.next = .54; this.homes = []; this.food = []; this.lost = []; this.pools = []; this.ev = []; this.once = {}; this.cre = [];
+    this.folk = []; this.words = {}; this.log = []; this.base = {}; this.baseN = 0; this.yours = {}; this.met = {}; this.pairs = {}; this.eye = null; this.glow = null; this.second = 0; this.pits = []; this.flora = []; this.plants = []; this.sub = 0; this.after = 0; this.came = 0; this.taste = null; this.sp = []; this.spId = 0; this.next = .60; this.homes = []; this.food = []; this.lost = []; this.pools = []; this.ev = []; this.once = {}; this.cre = [];
     this.wx = { aloft: .3, rain: 0, left: 0, hist: [] }; this.warm = { x: -.2, z: .1, u: .8 }; this.cool = { x: .2, z: 0, u: .2 }; this.ground = { lived: 0, moving: 0, still: 100, dew: 0 };
-    while (this.food.length < 15) { const a = this.U() * 6.2832, d = this.food.length < 4 ? .12 + .24 * this.U() : .15 + .8 * Math.sqrt(this.U()), x = .86 * d * Math.cos(a), z = .66 * d * Math.sin(a); if (this.food.every((q) => Math.hypot(x - q.x, z - q.z) >= .17)) this.food.push({ x, z, am: 1, cap: 1, life: 1, k: this.food.length % 3, own: 0 }); }
     this.vel = { gen: 1, day: 0, alive: 0, gone: 0, mem: 0, mean: FIRST.slice(), ground: 0, came: 0, all: [] };
-    for (let i = 0; i < VN; i++) this.vel.all.push(this.newVel(null)); this.vel.alive = VN;
-    this.add('snail', 0, 0, .9); { const a = [1, .6, .15], b = []; while (a.length) b.push(a.splice((this.U() * a.length) | 0, 1)[0]); this.taste = b; } this.note('The world began', 'begin'); this.note('The first snail', 'snail', 0, 0);
+    /* at first there is nothing: bare ground, warmth and mist (Ariana, Dec 27) */
+    this.v = 2; { const a = [1, .6, .15], b = []; while (a.length) b.push(a.splice((this.U() * a.length) | 0, 1)[0]); this.taste = b; } this.note('The world began', 'begin');
     this.reckon();
   }
   U() { this.s = (Math.imul(this.s, 1664525) + 1013904223) >>> 0; return (this.s >>> 8) / 16777216; }
@@ -259,14 +258,28 @@ class World {
   heat(x, z) { const g = this.glow; return heatAt(x * .9, z * .9, this.slow, this.g / 1.03) + (g && g.s > .02 ? .5 * g.s * Math.exp(-((x - g.x) ** 2 + (z - g.z) ** 2) / .012) : 0); }
   /* what a creature does for the world is settled once, at birth. It is never named or shown. */
   add(kind, x, z, age) {
-    const sp = kind[0] === 'x' ? this.sp.find((s) => s.k === kind) : null, life = (sp ? sp.life : { snail: 14, dew: 1.6, pond: 22, cup: 4, drift: 6, deep: 1e6 }[kind]) * YEAR * (.7 + .6 * this.U());
+    const sp = kind[0] === 'x' ? this.sp.find((s) => s.k === kind) : null, life = (sp ? sp.life : { snail: 14, dew: 1.6, pond: 22, cup: 4, drift: 6, deep: 1e6, speck: .55 }[kind]) * YEAR * (.7 + .6 * this.U());
     const c = { id: this.id++, kind, x, z, an: this.U() * 6.28, need: .4, af: [.334, .333, .333], acc: 0, carry: 0, ck: 0, big: .75 + .35 * this.U(), born: this.t - (age || 0) * YEAR * TPD, life: life * TPD, seed: this.U() * 50, gift: (this.U() * 8) | 0, way: .4 + .6 * this.U(), tx: x, tz: z, hold: 0 };
     /* how it looks comes from one of its own kind, never quite the same */
     const kin = this.cre.filter((o) => o.kind === kind), of = kin.length ? kin[(this.U() * kin.length) | 0].lk : null; c.lk = [0, 1, 2, 3, 4, 5].map((i) => { let v = of ? of[i] + .24 * this.N() : this.U(); v = Math.abs(v); return v > 1 ? Math.max(0, 2 - v) : v; });
     this.cre.push(c); return c;
   }
-  grown(c) { return cl((this.t - c.born) / (({ snail: 2, dew: .25, pond: 3, cup: .5, drift: .8, deep: 2, }[c.kind] || .4) * YEAR * TPD), 0, 1); }
+  grown(c) { return cl((this.t - c.born) / (({ snail: 2, dew: .25, pond: 3, cup: .5, drift: .8, deep: 2, speck: .03 }[c.kind] || .4) * YEAR * TPD), 0, 1); }
   of(kind) { return this.cre.filter((c) => c.kind === kind); }
+  /* how far it has come, from bare ground to full grown */
+  get u() { return cl((this.g - G0) / (1 - G0), 0, 1); }
+  /* a place on its rim, where those from somewhere else come in */
+  rim() { const a = this.U() * 6.2832, d = this.g * .86; return [.86 * d * Math.cos(a), .66 * d * Math.sin(a)]; }
+  /* the smallest: alive, and hardly more. they gather where it is warm and a little damp, and part in two */
+  speck(c) { if (this.U() < .06) c.hold = this.U() < .5 ? 0 : 1; if (c.hold) return; const w = (x, z) => this.warmth(x, z), h = .04; c.an = turn(c.an + this.N() * .5 + 1.2 * (w(c.x + Math.cos(c.an + .8) * h, c.z + Math.sin(c.an + .8) * h) - w(c.x + Math.cos(c.an - .8) * h, c.z + Math.sin(c.an - .8) * h))); if (!this.inside(c.x, c.z, .92)) c.an += turn(Math.atan2(-c.z, -c.x) - c.an) * .3; c.x += Math.cos(c.an) * .0007; c.z += Math.sin(c.an) * .0007; }
+  warmth(x, z) { const u = this.heat(x, z); return cl(1 - Math.abs(u - .58) * 2.6, 0, 1) * (.6 + .4 * this.DW[cell(x, z)]); }
+  small() {   // once a day
+    const S = this.of('speck'), n = S.length, cap = 190 * Math.pow(this.room, .7), day = this.day;
+    if (!n) { if (day > 20 && this.U() < .03) { const p = this.spot((x, z) => this.warmth(x, z), 30, .8); this.add('speck', p[0], p[1]); this.first('speck', 'Something very small began to move', p[0], p[1]); } return; }
+    for (const m of S) if (this.U() < .034 * (1 - n / cap) * (.35 + .9 * this.warmth(m.x, m.z)) && this.t - m.born > 5 * TPD) { let near = 0; for (const o of S) if (Math.abs(o.x - m.x) + Math.abs(o.z - m.z) < .03) near++; if (near < 7) { const a = this.U() * 6.28, y = this.add('speck', m.x + .009 * Math.cos(a), m.z + .009 * Math.sin(a)); if (!this.inside(y.x, y.z, .95)) { y.x = m.x; y.z = m.z; } } }
+    /* where enough of them live, there is something to feed on */
+    if (this.U() < .07 && this.food.filter((q) => !q.own).length < Math.round(6 + 9 * this.u)) { const m = S[(this.U() * n) | 0], k = S.filter((o) => Math.hypot(o.x - m.x, o.z - m.z) < .09).length; if (k >= 4 && this.inside(m.x, m.z, .88) && this.food.every((q) => Math.hypot(q.x - m.x, q.z - m.z) >= .15)) { const T = [0, 0, 0]; for (const q of this.food) T[q.k]++; this.food.push({ x: m.x, z: m.z, am: .03, cap: 1, life: 1, k: T.indexOf(Math.min(...T)), own: 0 }); this.first('food', 'Specks gathered into a place to feed', m.x, m.z); } }
+  }
 
   give(c) {   // the quiet effect
     const I = cell(c.x, c.z), w = c.way * .5;
@@ -317,12 +330,14 @@ class World {
   invent() {
     const live = this.sp.filter((s) => !s.gone), from = live.length > 1 && this.U() < .34 ? live[(this.U() * live.length) | 0] : null, n = ++this.spId, U = () => this.U();
     const g = []; for (let i = 0; i < 16; i++) { let v = from ? from.g[i] + .20 * this.N() : U(); v = Math.abs(v); g.push(v > 1 ? Math.max(0, 2 - v) : v); }
-    const used = [0, 0, 0, 0]; for (const s of live) used[s.way]++; let way = 0, bw = 9; for (let i = 0; i < 4; i++) { const v = used[i] + 1.6 * U(); if (v < bw) { bw = v; way = i; } } if (from && U() < .6) way = from.way;
+    const used = [0, 0, 0, 0]; for (const s of live) used[s.way]++; let way = 0, bw = 9; for (let i = 0; i < 4; i++) { const v = used[i] + 1.6 * U(); if (v < bw) { bw = v; way = i; } } if (from && U() < .6) way = from.way; if (way === 2 && this.u < .5) way = U() < .5 ? 1 : 0; /* the air stays empty for a long time */ const far = !from && U() < .38 ? 1 : 0;
     const seek = from && U() < .6 ? from.seek : (U() * 5) | 0, S = ['a', 'o', 'e', 'u', 'mi', 'tha', 'so', 'ne', 'lu', 'phe', 'ci', 'be', 'ny', 'oro', 'es', 'ila', 'vo', 'ma', 'ri', 'que'], Q = ['ll', 'ss', 'r', 'mm', 'l', 'nth', 'v', 'sh', 'ph', 'nd', 'r', 'n', 'lm', 'st'], Z = ['i', 'ae', 'ori', 'une', 'ia', 'esse', 'ami', 'oe', 'alu', 'irre', 'eni', 'ura', 'ossi'], P = (a) => a[(U() * a.length) | 0]; let name; do { name = P(S) + P(Q) + P(Z); name = name[0].toUpperCase() + name.slice(1); } while (name.length < 5 || this.sp.some((s) => s.name === name));
     let hue = from ? from.hue + 26 * this.N() : 0; if (!from) { let bd = -1; for (let k = 0; k < 8; k++) { const h = U() * 360, d = Math.min(180, ...live.map((s) => { const q = Math.abs(s.hue - h) % 360; return Math.min(q, 360 - q); })); if (d > bd) { bd = d; hue = h; } } } hue = (hue + 720) % 360;
-    const size = Math.pow(U(), 1.2) * Math.max(.45, 1 - .035 * n), s = { k: 'x' + n, n, name, from: from ? from.name : '', g, way, seek, hue, hue2: (hue + 40 + 150 * U()) % 360, size, pace: .3 + U(), flock: U(), life: 1.2 + 9 * U() * (.4 + size), luck: 0, born: this.day, gone: 0, most: 0 };
-    let b = null, bv = -9; for (let k = 0; k < 24; k++) { const p = this.spot((x, z) => this.likes(s, x, z), 6, .9), v = p[2]; if (v > bv) { bv = v; b = p; } } this.sp.push(s); for (let i = 0; i < 2 + 2 * U(); i++) this.add(s.k, b[0] + .02 * this.N(), b[1] + .02 * this.N()); this.note(from ? `${name} came from the ${from.name.toLowerCase()}` : `The first ${name.toLowerCase()}`, 'new', b[0], b[1]); this.ev[this.ev.length - 1].h = hue; return s;
+    const size = Math.pow(U(), 1.2) * Math.max(.45, 1 - .035 * n), s = { k: 'x' + n, n, name, from: from ? from.name : '', g, way, seek, hue, hue2: (hue + 40 + 150 * U()) % 360, size, pace: .3 + U(), flock: U(), life: 1.2 + 9 * U() * (.4 + size), luck: 0, far, born: this.day, gone: 0, most: 0 };
+    let b = null, bv = -9; for (let k = 0; k < 24; k++) { const p = this.spot((x, z) => this.likes(s, x, z), 6, .9), v = p[2]; if (v > bv) { bv = v; b = p; } } if (far) b = this.rim(); this.sp.push(s); for (let i = 0; i < 2 + 2 * U(); i++) { const c = this.add(s.k, b[0] + .02 * this.N(), b[1] + .02 * this.N(), far ? s.life * (.15 + .25 * U()) : 0); if (far) c.far = 1; } this.note(from ? `${name} came from the ${from.name.toLowerCase()}` : far ? `${name} came from somewhere else` : `The first ${name.toLowerCase()}`, 'new', b[0], b[1]); this.ev[this.ev.length - 1].h = hue; return s;
   }
+  /* not everything here began here. now and then one comes in over the rim, already grown, with a life behind it nobody knows (Ariana, Dec 27) */
+  stray(kind) { const [x, z] = this.rim(), c = this.add(kind, x, z, .9 + 1.6 * this.U()); c.far = 1; c.an = Math.atan2(-z, -x); if (!this.once.snail) this.first('snail', 'A snail came from somewhere else', x, z); else this.note('Another snail came from somewhere else', 'stray', x, z); return c; }
   /* how well a spot suits a kind */
   likes(s, x, z) { if (!this.inside(x, z, .93)) return -1; const u = this.heat(x, z); switch (s.seek) { case 0: return cl((u - .45) * 2.2, 0, 1); case 1: return this.DW[cell(x, z)]; case 2: return cl(this.cov(cell(x, z)) * 1.4, 0, 1); case 3: return this.inside(x, z, .70) ? .05 : .9; default: return cl(1 - Math.abs(u - .5) * 4, 0, 1); } }
   other(c) {
@@ -338,7 +353,7 @@ class World {
       s.luck = cl(s.luck * .9995 + .010 * this.N(), -1.6, .7); let fit = 0; for (let k = 0; k < 10; k++) { const p = this.spot(() => 0, 1, .9); fit += this.likes(s, p[0], p[1]) / 10; } s.fit = s.fit == null ? fit : s.fit * .98 + fit * .02;
       const cap = (2 + 26 * Math.pow(1 - s.size, 1.5)) * Math.pow(this.room, .7) * cl(s.fit * 2.6, 0, 1) * Math.exp(s.luck); if (n < cap && this.U() < .012 + .010 * n * (1 - s.size * .6)) { const m = all[(this.U() * n) | 0], p = this.spot((x, z) => this.likes(s, x, z) - Math.hypot(x - m.x, z - m.z) * (s.way === 0 ? 1.2 : 3) - (all.some((o) => Math.hypot(o.x - x, o.z - z) < .022) ? .5 : 0), 14, .92); this.add(s.k, p[0], p[1]); }
     }
-    if (this.g > this.next && live.length < 14 && this.U() < .02) { this.invent(); this.next = Math.max(this.next + (this.g < 1 ? .085 : .035), this.g - .03); }
+    if (this.g > this.next && live.length < 14 && this.U() < .02) { this.invent(); this.next = Math.max(this.next + (this.g < 1 ? .070 : .035), this.g - .03); }
   }
   /* is what they learned worth anything? now and then the same lack is tried from the same spot twice, once with a grown snail's mind and once with a newborn's */
   weigh() {
@@ -355,6 +370,7 @@ class World {
     for (const c of this.cre) {
       if (c.kind === 'snail') this.snail(c);
       else if ((T + c.id) % 3 === 0) {
+        if (c.kind === 'speck') { this.speck(c); continue; }
         if (c.kind === 'dew') this.dew(c);
         else if (c.kind === 'pond') { const p = this.pools[0]; if (p) { c.an = turn(c.an + this.N() * .2); const r = Math.sqrt(p.area / 3.14) * .75 * Math.sqrt(p.fill + .05), nx = c.x + Math.cos(c.an) * .0018, nz = c.z + Math.sin(c.an) * .0018; if (Math.hypot(nx - p.x, nz - p.z) < r) { c.x = nx; c.z = nz; } else { c.an += turn(Math.atan2(p.z - c.z, p.x - c.x) - c.an) * .4; c.x += (p.x - c.x) * .01; c.z += (p.z - c.z) * .01; } } }
         else if (c.kind === 'drift') { if (Math.hypot(c.tx - c.x, c.tz - c.z) < .05 || this.U() < .001) [c.tx, c.tz] = this.spot(() => this.U(), 1, 1.0); const a = Math.atan2(c.tz - c.z, c.tx - c.x); c.an = turn(c.an + turn(a - c.an) * .02); c.x += Math.cos(c.an) * .0024; c.z += Math.sin(c.an) * .0024; }
@@ -368,7 +384,7 @@ class World {
   }
   blur(a, sg) { const r = Math.ceil(sg * 3), k = [], Q = this.Q; let t = 0; for (let i = -r; i <= r; i++) t += k[i + r] = Math.exp(-i * i / (2 * sg * sg)); for (let p = 0; p < 2; p++) { for (let y = 0; y < GN; y++) for (let x = 0; x < GN; x++) { let v = 0; for (let i = -r; i <= r; i++) { const q = x + i; if (q >= 0 && q < GN) v += a[y * GN + q] * k[i + r]; } Q[x * GN + y] = v / t; } a.set(Q); } }
   settle() {   // every 400 ticks the ground answers where it was lived on
-    const { F, P, TR, RE, OLD } = this; this.blur(P, 2); let tot = 0; const fade = .9945 - .0065 * cl((this.g - G0) / .58, 0, 1);
+    const { F, P, TR, RE, OLD } = this; this.blur(P, 2); let tot = 0; const fade = .9945 - .0065 * this.u;
     for (let i = 0; i < GN * GN; i++) { let f = F[i]; f += .021 * P[i] * (1 - f / 1.3); F[i] = f * fade; tot += F[i]; OLD[i] += (F[i] - OLD[i]) * .035; }
     P.fill(0); this.blur(TR, .4); for (let i = 0; i < GN * GN; i++) { TR[i] *= .93; RE[i] *= .90; }
     /* quick while it is young; after that it never stops, only slows: twice as wide takes most of a year out here */
@@ -414,10 +430,11 @@ class World {
     for (const p of this.pools) { const f = p.fill; const kept = cl(this.cov(cell(p.x, p.z)) * 1.3, 0, 1); /* ground that is lived on holds its water longer */ p.fill = cl(p.fill + w.rain * .045 - (.0035 + .002 * (1 - cm.mist)) * (1 - .6 * kept), 0, 1); p.dir = p.dir * .8 + (p.fill - f) * .2; if (!p.born && p.fill > .45) { p.born = day; this.first('pool', 'Water stayed in a hollow', p.x, p.z); } if (p.born && p.fill < .01) { p.born = 0; if (p === this.pools[0]) this.note('The pool dried up', 'dry', p.x, p.z); } }
     for (let i = 0; i < GN * GN; i += 1) { if (((i ^ day) & 3) !== 0) continue; const X = (i % GN + .5) / GN * SPAN - HALF, Z = (((i / GN) | 0) + .5) / GN * SPAN - HALF; if (!this.inside(X, Z, 1.1)) { this.DW[i] = 0; continue; } const u = this.heat(X, Z), aim = cl((.60 - u) * 2.6, 0, 1) * (.45 + .4 * w.aloft + .3 * w.rain) * (1 - .6 * cl(this.cov(i), 0, 1)); this.DW[i] += (aim - this.DW[i]) * .12; }
     /* the old go, the young come, only as many as the world can hold */
-    const k = cl((this.g - G0) / .58, 0, 1) * this.room, left = []; for (const c of this.cre) { if (this.t - c.born < c.life) { left.push(c); continue; } if (c.kind === 'snail') this.give(c); } this.cre = left;
-    const room = { snail: 1 + Math.round(9 * k), dew: this.g > .6 ? Math.round(150 * k * cl(this.ground.dew / 30, 0, 1)) : 0, cup: this.g > .5 ? Math.round(13 * k) : 0, drift: this.g > .56 ? Math.round(6.4 * k) : 0, deep: this.g > .93 ? 1 : 0, pond: this.pools[0] && this.pools[0].born && day - this.pools[0].born > 60 ? 3 + Math.round(20 * this.pools[0].area) : 0 }, cnt = {}; for (const c of this.cre) cnt[c.kind] = (cnt[c.kind] || 0) + 1;
+    const k = this.u * this.room, left = []; for (const c of this.cre) { if (this.t - c.born < c.life) { left.push(c); continue; } if (c.kind === 'snail') this.give(c); } this.cre = left;
+    const fed = this.food.filter((q) => q.am > .45 && this.inside(q.x, q.z, .95)).length, room = { snail: fed > 2 || this.once.snail ? 1 + Math.round(9 * k) : 0, dew: this.u > .31 ? Math.round(150 * k * cl(this.ground.dew / 30, 0, 1)) : 0, cup: this.u > .16 ? Math.round(13 * k) : 0, drift: this.u > .45 ? Math.round(6.4 * k) : 0, deep: this.u > .88 ? 1 : 0, pond: this.pools[0] && this.pools[0].born && day - this.pools[0].born > 60 ? 3 + Math.round(20 * this.pools[0].area) : 0 }, cnt = {}; for (const c of this.cre) cnt[c.kind] = (cnt[c.kind] || 0) + 1;
     const near = (kind, x, z, d) => this.cre.some((c) => c.kind === kind && Math.hypot(c.x - x, c.z - z) < d);
-    if ((cnt.snail || 0) < room.snail && this.U() < (cnt.snail ? .02 : .1)) { const s = this.of('snail').filter((c) => c.need < .5 && this.grown(c) > .8), m = s[(this.U() * s.length) | 0]; if (m) { const y = this.add('snail', m.x, m.z); y.m = this.mind(m.m); y.par = m.id; y.lk = m.lk.map((v) => { v = Math.abs(v + .26 * this.N()); return v > 1 ? Math.max(0, 2 - v) : v; }); } else if (!cnt.snail) this.add('snail', 0, 0); }
+    if ((cnt.snail || 0) < room.snail && this.U() < (cnt.snail ? .02 : .015)) { const s = this.of('snail').filter((c) => c.need < .5 && this.grown(c) > .8), m = s[(this.U() * s.length) | 0]; if (m) { const y = this.add('snail', m.x, m.z); y.m = this.mind(m.m); y.par = m.id; y.lk = m.lk.map((v) => { v = Math.abs(v + .26 * this.N()); return v > 1 ? Math.max(0, 2 - v) : v; }); } else if (!cnt.snail) this.stray('snail'); }
+    if (cnt.snail && cnt.snail < room.snail && this.U() < .0005) this.stray('snail');
     if ((cnt.dew || 0) < room.dew && this.U() < .30) { const p = this.spot((x, z) => this.DW[cell(x, z)] + .9 * this.U(), 9, .95); for (let i = 0; i < 1 + this.U() * 3; i++) this.add('dew', p[0] + this.N() * .02, p[1] + this.N() * .02); this.first('dewsnail', 'Dew snails came', p[0], p[1]); }
     if ((cnt.cup || 0) < room.cup && this.U() < .05) { const p = this.spot((x, z) => near('cup', x, z, .06) ? -1 : this.heat(x, z) - this.cov(cell(x, z)) * .3 + .1 * this.U(), 30, .9); this.add('cup', p[0], p[1]); this.first('cup', 'The first mist cup opened', p[0], p[1]); }
     if ((cnt.drift || 0) < room.drift && this.U() < .03) { const p = this.spot(() => this.U(), 1, .9); this.add('drift', p[0], p[1]); this.first('drift', 'The first drifter', p[0], p[1]); }
@@ -425,7 +442,7 @@ class World {
     if (!cnt.deep && room.deep && this.U() < .01) { this.add('deep', -.22, .1); this.first('deep', 'Something is living underneath', -.22, .1); }
     /* new ground brings new things to feed on */
     if (this.g > 1 && this.U() < .05 && this.food.filter((q) => !q.own).length < 15 * this.room) { const p = this.spot((x, z) => (this.inside(x, z, .72) ? 0 : 1) + (this.food.some((q) => Math.hypot(q.x - x, q.z - z) < .17) ? -2 : 0) + .3 * this.U(), 12, .95); if (this.food.every((q) => Math.hypot(q.x - p[0], q.z - p[1]) >= .15)) this.food.push({ x: p[0], z: p[1], am: .2, cap: 1, life: 1, k: (this.U() * 3) | 0, own: 0 }); }
-    this.kinds(); this.season(cm); this.sprout(); this.arrive(); for (const p of this.pits) { p.fill = cl(p.fill + p.d * (w.rain * .10 + this.DW[cell(p.x, p.z)] * .02 + .10 * Math.max(0, p.d - .45)) - .006, 0, p.d); p.d -= .0010; } /* a deep one fills from below */ this.pits = this.pits.filter((p) => p.d > .05);
+    this.small(); this.kinds(); this.season(cm); this.sprout(); this.arrive(); for (const p of this.pits) { p.fill = cl(p.fill + p.d * (w.rain * .10 + this.DW[cell(p.x, p.z)] * .02 + .10 * Math.max(0, p.d - .45)) - .006, 0, p.d); p.d -= .0010; } /* a deep one fills from below */ this.pits = this.pits.filter((p) => p.d > .05);
   }
 
   /* ---------- vellumi: nothing here says "become a snail" ---------- */
@@ -440,6 +457,8 @@ class World {
   }
   season(cm) {
     const V = this.vel; if (V.gone) return; let al = 0, gr = 0;
+    /* the first one grows out of the specks. while they're still few it can end and begin again */
+    if (!V.all.length) { const S = this.of('speck'); if (S.length > 45 && this.U() < .012) { const m = S[(this.U() * S.length) | 0], v = this.newVel(null); v.x = v.tx = m.x; v.z = v.tz = m.z; V.all = [v]; V.alive = 1; V.gen = 1; V.day = 0; V.mean = v.g.slice(); this.first('vel', 'The first vellumi let go of the ground', m.x, m.z); } return; }
     for (const x of V.all) {
       if (!x.on) continue; const g = x.g, upc = g[0] * (1 - .80 * g[3]) * (1 - .35 * g[6]) * (1 - .10 * g[2]), ft = .34 + .66 * g[2], cap = .45 + .9 * g[3] + .25 * g[6], find = cl(.26 + .44 * g[4] + .42 * x.mem, 0, 1), { mist, dew, dry, hunt } = cm;
       if (x.spell > 0) x.spell--; else if (this.U() < .05 + .10 * dry) x.spell = 1 + ((this.U() * 11 * dry) | 0); const sun = x.spell > 0 ? 1 : 0;
@@ -450,16 +469,17 @@ class World {
       if (this.U() < hunt * .012 * (1 - .75 * g[7]) * (1 - .55 * g[3]) * (.6 + .6 * g[6]) || x.w <= 0 || x.e <= 0) { x.on = 0; continue; } al++; gr += land;
     }
     V.alive = al; V.ground = al ? gr / al : 0; V.day++;
+    if (!al && V.gen < 200) { V.all = []; return; }
     if (!al) { V.gone = this.day; this.note('The last vellumi died', 'gone'); return; }
     if (V.day >= SEASON) {
       let tot = 0; for (const x of V.all) { x.fit = x.on ? .15 + x.e * (.6 + .7 * x.g[6]) : 0; tot += x.fit; x.mem = cl(x.mem * .80 + .20 * cl(x.found / 45, 0, 1), 0, 1); }
-      if (V.ground > .5 && !V.came) { V.came = V.gen; this.note('Vellumi came down to the ground', 'landed'); } const nx = []; for (let i = 0; i < VN; i++) { let r = this.U() * tot, j = 0; while (j < VN - 1 && (r -= V.all[j].fit) > 0) j++; nx.push(this.newVel(V.all[j])); }
-      V.all = nx; V.gen++; V.day = 0; V.alive = VN; V.mem = nx.reduce((a, v) => a + v.mem, 0) / VN; V.mean = FIRST.map((_, k) => nx.reduce((a, v) => a + v.g[k], 0) / VN);
+      if (V.ground > .5 && !V.came && V.gen > 200) { V.came = V.gen; this.note('Vellumi came down to the ground', 'landed'); } const nx = [], many = Math.min(VN, Math.max(V.all.length, Math.round(1 + 89 * Math.pow(this.u, 1.25))), al * 2 + 1), was = V.all.length; for (let i = 0; i < many; i++) { let r = this.U() * tot, j = 0; while (j < was - 1 && (r -= V.all[j].fit) > 0) j++; nx.push(this.newVel(V.all[j])); }
+      V.all = nx; V.gen++; V.day = 0; V.alive = many; V.mem = nx.reduce((a, v) => a + v.mem, 0) / many; V.mean = FIRST.map((_, k) => nx.reduce((a, v) => a + v.g[k], 0) / many);
     }
   }
   /* ---------- plants. every world grows its own, and nothing says which are safe ---------- */
   sprout() {
-    const n = this.flora.length; if (n < 7 && this.g > .50 + .075 * n && this.U() < .04) {
+    const n = this.flora.length; if (n < 7 && this.u > .14 + .13 * n && this.U() < .04) {
       const twin = n > 1 && this.U() < .45 ? this.flora[(this.U() * n) | 0] : null, U = () => this.U(), f = twin ? twin.f.map((v, i) => cl(v + (i > 0 && i < 4 || i === 6 ? (U() < .5 ? -1 : 1) * (.08 + .10 * U()) : 0), 0, 1)) : [.05 + .2 * U(), U(), U(), U(), .3 + .3 * U(), 0, .15 + .5 * U(), .3 * U()], bad = twin ? (twin.bad ? 0 : .5 + .5 * U()) : U() < .42 ? .35 + .65 * U() : 0;
       const S = ['bri', 'sol', 'ame', 'vel', 'cor', 'nim', 'thi', 'lua', 'oss', 'fen', 'dul', 'mar'], Z = ['berry', 'bell', 'thorn', 'cap', 'leaf', 'pod', 'moss', 'fruit'], name = S[(U() * S.length) | 0] + Z[(U() * Z.length) | 0], F = { k: n, name, f, bad, wait: 3 + 9 * U(), feed: bad ? .5 * U() : U() < .75 ? .5 + .5 * U() : 0, juice: U() < .4 ? 1 : 0, twin: twin ? twin.k : -1, warm: U(), g: [U(), U(), U(), U(), U(), U()], born: this.day };
       this.flora.push(F); for (let i = 0; i < 4; i++) this.seedling(F); const p = this.plants[this.plants.length - 1]; this.note('Something new took root', 'plant', p.x, p.z);
@@ -486,7 +506,7 @@ Object.assign(World.prototype, Voices);
 
 /* keeps the world alive away from the page */
 const LIVE_ = typeof LIVE === 'undefined' ? { watched: () => true } : LIVE; let W = null, rate = 0, acc = 0, last = 0, H = .024, skinAt = -1e9, skinT = 0, fieldAt = -1, statAt = 0, skip = 0, spN = 0, ask = 0;
-const KIND = { snail: 0, dew: 1, pond: 2, cup: 3, drift: 4, deep: 5 };
+const KIND = { snail: 0, dew: 1, pond: 2, cup: 3, drift: 4, deep: 5, speck: 6 };
 function sendSkin() { const s = skin(W, H); skinAt = W.t; skinT = performance.now(); const m = { k: 'skin', n: s.n, span: s.span, pos: s.pos, nor: s.nor, lit: s.lit, idx: s.idx, floor: s.floor, top: s.top, low: s.low, ceil: s.ceil, wet: s.wet, gs: s.gs, slow: W.slow }; postMessage(m, [s.pos.buffer, s.nor.buffer, s.lit.buffer, s.idx.buffer, s.floor.buffer, s.top.buffer, s.low.buffer, s.ceil.buffer]); }
 function sendField() { fieldAt = W.t; const n = GN * GN, a = new Uint8Array(n * 4), v = []; for (let i = 0; i < n; i += 7) if (W.RE[i] > 0) v.push(W.RE[i]); v.sort((p, q) => p - q); const re = (v[Math.floor(v.length * .96)] || 0) + 1e-5; const hs = W.homes.filter((h) => h.g > .02);
   for (let i = 0; i < n; i++) { const x = ((i % GN + .5) / GN * SPAN - HALF) * .9, z = ((((i / GN) | 0) + .5) / GN * SPAN - HALF) * .9; let r = 0; for (const h of hs) { const d = (x - h.x) * (x - h.x) + (z - h.z) * (z - h.z); if (d < .6) r = Math.max(r, h.g * Math.exp(-d / (.045 + .06 * h.g))); } a[i * 4] = cl(Math.max(r * 1.05, W.F[i] * 2) / 1.2, 0, 1) * 255; a[i * 4 + 1] = cl(W.RE[i] / re / 1.3, 0, 1) * 255; a[i * 4 + 2] = cl(Math.abs(W.F[i] - W.OLD[i]) * 5, 0, 1) * 255; a[i * 4 + 3] = cl(W.DW[i], 0, 1) * 255; } postMessage({ k: 'field', n: GN, span: SPAN, a, slow: W.slow, gs: W.g / 1.03, food: Float32Array.from(W.food.flatMap((q) => [q.x * .9, q.z * .9, q.am / q.cap, q.k, q.own, W.inside(q.x, q.z, 1) ? 1 : 0])), pits: W.pits.map((p) => [p.x * .9, p.z * .9, p.fill, p.d]), flora: W.flora.map((F) => ({ k: F.k, f: F.f, g: F.g, twin: F.twin, name: F.name, bad: F.bad, feed: F.feed, juice: F.juice })), plants: W.plants.map((p) => [Math.round(p.s * 1e5), p.k, p.x * .9, p.z * .9, p.am, p.s]) }, [a.buffer]); }
@@ -514,9 +534,9 @@ function sendStat() {
     homes: W.homes.filter((h) => h.said && h.g > .05).map((h) => ({ n: h.n, o: h.o, x: h.x, z: h.z, g: h.g, v: h.v, up: h.up, low: h.low, f: F(h.wx, h.wz), snails: near(h.wx, h.wz, .2, 'snail') })),
     pool: W.pools[0] && W.pools[0].born ? { x: W.pools[0].x * .9, z: W.pools[0].z * .9, fill: W.pools[0].fill, dir: W.pools[0].dir, born: W.pools[0].born, f: F(W.pools[0].x, W.pools[0].z) } : null,
     warm: { x: W.warm.x * .9, z: W.warm.z * .9, f: F(W.warm.x, W.warm.z), cups: near(W.warm.x, W.warm.z, .3, 'cup') }, cool: { x: W.cool.x * .9, z: W.cool.z * .9, f: F(W.cool.x, W.cool.z), dew: near(W.cool.x, W.cool.z, .35, 'dew') },
-    vel: { gen: W.vel.gen, day: W.vel.day, alive: W.vel.alive, gone: W.vel.gone, came: W.vel.came, ground: W.vel.ground, mem: W.vel.mem, mean: W.vel.mean, x: mean('x') * .9, z: mean('z') * .9, f: vs.length ? F(mean('x'), mean('z')) : 0 }, skip, skill: W.skill, sp: W.sp.map((s) => ({ k: s.k, name: s.name, from: s.from, way: s.way, seek: s.seek, hue: s.hue, born: s.born, gone: s.gone })), who: who(), folk: W.folk.map(mind), second: W.second, came: W.came, tongue: W.folk.length ? tongue() : null });
+    vel: { gen: W.vel.gen, day: W.vel.day, alive: W.vel.alive, gone: W.vel.gone, came: W.vel.came, ground: W.vel.ground, mem: W.vel.mem, mean: W.vel.mean, x: mean('x') * .9, z: mean('z') * .9, f: vs.length ? F(mean('x'), mean('z')) : 0 }, skip, skill: W.skill, sp: W.sp.map((s) => ({ k: s.k, name: s.name, from: s.from, way: s.way, seek: s.seek, hue: s.hue, far: s.far, born: s.born, gone: s.gone })), who: who(), folk: W.folk.map(mind), second: W.second, came: W.came, tongue: W.folk.length ? tongue() : null });
 }
-function who() { const c = ask && W.cre.find((q) => q.id === ask); return c && c.m ? { id: c.id, w: c.m.w.slice(0, 9), eaten: c.m.eaten, grown: W.grown(c), lost: c.need > .3 ? c.m.hungry / TPD : 0, need: c.need, places: c.m.places.filter((p) => p.v > .08).map((p) => [p.x * .9, p.z * .9, p.v]) } : null; }
+function who() { const c = ask && W.cre.find((q) => q.id === ask); return c && c.m ? { id: c.id, far: c.far || 0, w: c.m.w.slice(0, 9), eaten: c.m.eaten, grown: W.grown(c), lost: c.need > .3 ? c.m.hungry / TPD : 0, need: c.need, places: c.m.places.filter((p) => p.v > .08).map((p) => [p.x * .9, p.z * .9, p.v]) } : null; }
 function beat() {
   const now = performance.now(), dt = Math.min(.5, (now - last) / 1000); last = now; if (!W) return; let n = 0; const stop = now + 28;
   if (skip > 0) { const e = now + 90; while (skip > 0 && performance.now() < e) { const k = Math.min(skip, 96); W.run(k); skip -= k; n += k; } acc = 0; }
