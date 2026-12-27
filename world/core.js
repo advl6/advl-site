@@ -19,15 +19,18 @@ const VN = 90, SEASON = 90, LINE = 4980;
 /* ---------- the body as a shape ---------- */
 /* a slow wave of change passes through the body; where it is, the ground is warm */
 function heatAt(x, z, slow, gs) { x /= gs; z /= gs; return .5 + .36 * Math.sin(2.9 * x - .9 * z + 2.6 + .9 * Math.sin(2.6 * z + slow) - slow * 3.2) + .16 * Math.sin(3.4 * z + 2.2 * x + 1.1 * Math.sin(3 * x) + slow * 2); }
-function makeBody(size, slow, homes) {
+/* how far the pull from outside has rounded it (Ariana, Dec 27): an egg after about a week out here, nearly a ball after a month, never quite */
+const pullOf = (day) => { const x = Math.pow(Math.max(0, day) / 4985, 1.34); return x / (1 + x); };
+function makeBody(size, slow, homes, vent) {
   const gs = size / 1.03, th = Math.pow(gs, .75), H = homes.filter((h) => h.g > .04).slice(0, 24);
+  const fall = (x, z) => { const an = Math.atan2(z * 1.35, x), R = .93 * gs * (1 + .10 * Math.sin(2 * an + .6 + slow * .3) + .07 * Math.sin(3 * an + 2 - slow * .4) + .035 * Math.sin(5 * an + slow)); return ss(R * .55, R * 1.02, Math.sqrt(x * x + 1.75 * z * z)) * .22 * th; }, fallV = vent ? fall(vent.x * .9, vent.z * .9) : 0;
   const col = (x, z) => {
-    const ang = Math.atan2(z * 1.35, x), R = .93 * gs * (1 + .10 * Math.sin(2 * ang + .6 + slow * .3) + .07 * Math.sin(3 * ang + 2 - slow * .4) + .035 * Math.sin(5 * ang + slow));
+    let level = 0;    const ang = Math.atan2(z * 1.35, x), R = .93 * gs * (1 + .10 * Math.sin(2 * ang + .6 + slow * .3) + .07 * Math.sin(3 * ang + 2 - slow * .4) + .035 * Math.sin(5 * ang + slow));
     const r = Math.sqrt(x * x + 1.75 * z * z), a = x * .80 + z * .60, b = -x * .6 + z * .8;
     let q = 1; for (const h of H) { const d = Math.hypot(x - h.x, z - h.z); q *= 1 - .80 * h.g * Math.exp(-d * d / .055); }
     const f = (.070 * Math.sin(7.5 * a + 1.9 * Math.sin(2.6 * b + slow) + slow * .8) + .035 * Math.sin(11.2 * a + 3 * b + 2.2 * Math.sin(3.1 * a - slow)) + .085 * Math.sin(2.3 * b + 1.2 + slow * .5)) * th + .05 * (heatAt(x, z, slow, gs) - .5) * th;
-    const t = f * q, e = 1 - ss(R * .55, R * 1.02, r);
-    return [r - R, t + .02 - (1 - e) * .22 * th, (-.10 - .42 * Math.sqrt(cl(1 - r * r / (R * R), 0, 1))) * th + .4 * t];
+    let t = f * q; const e = 1 - ss(R * .55, R * 1.02, r); if (vent && vent.g > .02) { const d = Math.hypot(x - vent.x * .9, z - vent.z * .9) / (.8 + .3 * gs); if (d < .6) { const k = vent.g * Math.exp(-(((d / .30) ** 4))); level = k; t = t * (1 - .92 * k) + vent.g * (.115 * Math.exp(-(((d - .20) / .065) ** 2)) - .19 * Math.exp(-(((d / .135) ** 4))) ); } }
+    return [r - R, t + .02 - (1 - e) * .22 * th * (1 - level) - fallV * level, (-.10 - .42 * Math.sqrt(cl(1 - r * r / (R * R), 0, 1))) * th + .4 * t];
   };
   const smin = (a, b, k) => { const h = cl(.5 + .5 * (b - a) / k, 0, 1); return b * (1 - h) + a * h - k * h * (1 - h); };
   const at = (x, y, z, c) => {
@@ -66,10 +69,10 @@ function hollows(h, n, minCells, minDeep) {
   return out;
 }
 function floorMap(body, n, step) {
-  const h = new Float32Array(n * n).fill(-9);
+  const h = new Float32Array(n * n).fill(-9), lo = Math.min(-.55, -.56 * body.th - .1), hi = Math.max(.34, .24 * body.th + .3);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = (i + .5) / n * SPAN - HALF, z = (j + .5) / n * SPAN - HALF, c = body.col(x, z); if (c[0] > .06) continue;
-    let was = 9, inn = false; for (let y = -.55; y < .34; y += step) { const d = body.at(x, y, z, c); if (d < 0) inn = true; else if (inn) { h[j * n + i] = y - step * d / (d - was); break; } was = d; }
+    let was = 9, inn = false; for (let y = lo; y < hi; y += step) { const d = body.at(x, y, z, c); if (d < 0) inn = true; else if (inn) { h[j * n + i] = y - step * d / (d - was); break; } was = d; }
   }
   return h;
 }
@@ -92,7 +95,7 @@ class Inhabitant {
     const o = [], x = this.x, z = this.z, put = (X, Z, f, ref, k, a) => { const d = Math.hypot(X - x, Z - z); if (d < r) o.push({ x: X, z: Z, f, ref, k, a, d }); };
     for (const q of w.food) if (q.am > .03 && w.inside(q.x, q.z, 1)) put(q.x, q.z, [0, q.k === 0 ? 1 : 0, q.k === 1 ? 1 : 0, q.k === 2 ? 1 : 0, .5, 0, .2, 0], q, 'food');
     for (const p of w.plants) if (p.am > .12) put(p.x, p.z, w.flora[p.k].f, p, 'plant');
-    for (const p of w.pools) if (p.born && p.fill > .06) { const R = Math.sqrt(p.area / 3.14) * .8, d = Math.hypot(p.x - x, p.z - z), k = d > R ? R / d : 0; put(p.x + (x - p.x) * k, p.z + (z - p.z) * k, [1, 0, 0, 0, .3, .1, .9, 0], p, 'pool'); }
+    for (const p of w.pools) if (p.born && p.fill > .06) { const R = Math.sqrt(p.area / 3.14) * .8, d = Math.hypot(p.x - x, p.z - z), k = d > R ? R / d : 0; put(p.x + (x - p.x) * k, p.z + (z - p.z) * k, [1, 0, 0, 0, p.hot ? .95 : .3, .1, .9, 0], p, 'pool'); }
     for (const p of w.pits) if (p.fill > .12) put(p.x, p.z, [.95, 0, 0, 0, .3, .1, .25, 0], p, 'pit');
     for (const c of w.cre) { if (c.kind === 'deep' || c.kind === 'dew') continue; const m = c.kind === 'cup' ? 0 : 1; put(c.x, c.z, [c.kind === 'cup' ? .35 : .1, 0, 0, 0, .5, m, c.kind === 'snail' ? .5 : .3, c.kind === 'drift' ? 1 : 0], c, c.kind === 'cup' ? 'cup' : 'other', c.id); }
     for (const q of w.folk) if (q !== this && !q.dead) put(q.x, q.z, [.2, .4, 0, 0, .6, 1, 1, 0], q, 'folk', q.id);
@@ -257,7 +260,7 @@ class World {
   first(key, n, x, z) { if (!this.once[key]) { this.once[key] = this.day + 1; this.note(n, key, x, z); } }
   inside(x, z, m) { const g = this.g * m; return x * x / (.7396 * g * g) + z * z / (.4356 * g * g) <= 1; }
   spot(score, tries, m) { let bx = 0, bz = 0, bv = -1e9; for (let k = 0; k < tries; k++) { const a = this.U() * 6.2832, d = Math.sqrt(this.U()) * this.g * m, x = .86 * d * Math.cos(a), z = .66 * d * Math.sin(a), v = score(x, z); if (v > bv) { bv = v; bx = x; bz = z; } } return [bx, bz, bv]; }
-  heat(x, z) { const g = this.glow; return heatAt(x * .9, z * .9, this.slow, this.g / 1.03) + (g && g.s > .02 ? .5 * g.s * Math.exp(-((x - g.x) ** 2 + (z - g.z) ** 2) / .012) : 0); }
+  heat(x, z) { const g = this.glow; return heatAt(x * .9, z * .9, this.slow, this.g / 1.03) + (g && g.s > .02 ? .5 * g.s * Math.exp(-((x - g.x) ** 2 + (z - g.z) ** 2) / .012) : 0) + (this.vent ? .5 * this.vent.g * Math.exp(-((x - this.vent.x) ** 2 + (z - this.vent.z) ** 2) / .035) : 0); }
   /* what a creature does for the world is settled once, at birth. It is never named or shown. */
   add(kind, x, z, age) {
     const sp = kind[0] === 'x' ? this.sp.find((s) => s.k === kind) : null, life = (sp ? sp.life : { snail: 14, dew: 1.6, pond: 22, cup: 4, drift: 6, deep: 1e6, speck: .55 }[kind]) * YEAR * (.7 + .6 * this.U());
@@ -284,7 +287,7 @@ class World {
   get wide() { return Math.pow(this.K, 1.5); }
   stretch(k) {
     this.K *= k; this.g *= k; this.widen(); const n = GN; for (const a of ['F', 'P', 'TR', 'RE', 'OLD', 'DW', 'LG']) { const o = this[a], b = new Float32Array(n * n); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const u = (x + .5 - n / 2) / k + n / 2 - .5, v = (y + .5 - n / 2) / k + n / 2 - .5, i = Math.floor(u), j = Math.floor(v), p = u - i, q = v - j, c = j * n + i; b[y * n + x] = (o[c] * (1 - p) + o[c + 1] * p) * (1 - q) + (o[c + n] * (1 - p) + o[c + n + 1] * p) * q; } this[a] = b; }
-    const far = (o, ...K) => { for (const e of K) if (typeof o[e] === 'number') o[e] *= k; }; const packs = []; for (const c of this.cre) { if (c.kind === 'speck') { /* the smallest stay together, they only move with their ground */ let a = packs.find((p) => Math.hypot(p.x - c.x, p.z - c.z) < .15); if (!a) packs.push(a = { x: c.x, z: c.z }); c.x += a.x * (k - 1); c.z += a.z * (k - 1); c.tx = c.x; c.tz = c.z; continue; } far(c, 'x', 'z', 'tx', 'tz'); c.wx = c.wz = null; if (c.m) for (const p of c.m.places) far(p, 'x', 'z'); } for (const v of this.vel.all) far(v, 'x', 'z', 'tx', 'tz'); for (const l of [this.food, this.pools, this.pits, this.plants, [this.warm, this.cool]]) for (const o of l) far(o, 'x', 'z'); for (const h of this.homes) far(h, 'x', 'z', 'wx', 'wz'); for (const e of this.ev) far(e, 'x', 'z'); this.ST = []; this.shelters(); this.reckon();
+    const far = (o, ...K) => { for (const e of K) if (typeof o[e] === 'number') o[e] *= k; }; const packs = []; for (const c of this.cre) { if (c.kind === 'speck') { /* the smallest stay together, they only move with their ground */ let a = packs.find((p) => Math.hypot(p.x - c.x, p.z - c.z) < .15); if (!a) packs.push(a = { x: c.x, z: c.z }); c.x += a.x * (k - 1); c.z += a.z * (k - 1); c.tx = c.x; c.tz = c.z; continue; } far(c, 'x', 'z', 'tx', 'tz'); c.wx = c.wz = null; if (c.m) for (const p of c.m.places) far(p, 'x', 'z'); } for (const v of this.vel.all) far(v, 'x', 'z', 'tx', 'tz'); for (const l of [this.food, this.pools, this.pits, this.plants, [this.warm, this.cool]]) for (const o of l) far(o, 'x', 'z'); for (const h of this.homes) far(h, 'x', 'z', 'wx', 'wz'); for (const e of this.ev) far(e, 'x', 'z'); this.ST = []; if (this.vent) { far(this.vent, 'x', 'z'); this.vent.ch = this.vent.ch.map((P) => P.map((p) => [p[0] * k, p[1] * k])); } this.shelters(); this.reckon();
   }
   /* a place on its rim, where those from somewhere else come in */
   rim() { const a = this.U() * 6.2832, d = this.g * .86; return [.86 * d * Math.cos(a), .66 * d * Math.sin(a)]; }
@@ -418,8 +421,8 @@ class World {
   /* how much life the world has room for, against the day it was first full grown */
   get room() { return Math.pow(Math.max(1, this.q), 1.5) * this.wide; }
   shelters() {
-    const S = new Float32Array(this.F); this.blur(S, 1.5); const pk = [];
-    for (let y = 8; y < GN - 8; y++) for (let x = 8; x < GN - 8; x++) { const v = S[y * GN + x]; if (v < .12) continue; let top = true; for (let a = -8; a <= 8 && top; a++) for (let b = -8; b <= 8; b++) if (S[(y + a) * GN + x + b] > v) { top = false; break; } if (top) pk.push([(x + .5) / GN * SPAN - HALF, (y + .5) / GN * SPAN - HALF, v]); }
+    const S = new Float32Array(this.F); this.blur(S, 1.5); const pk = []; const V = this.vent, hot = .46 * (.8 + .3 * this.g / 1.03);
+    for (let y = 8; y < GN - 8; y++) for (let x = 8; x < GN - 8; x++) { const v = S[y * GN + x]; if (v < .12) continue; if (V && Math.hypot((x + .5) / GN * SPAN - HALF - V.x, (y + .5) / GN * SPAN - HALF - V.z) < hot) continue; /* too hot to settle over */ let top = true; for (let a = -8; a <= 8 && top; a++) for (let b = -8; b <= 8; b++) if (S[(y + a) * GN + x + b] > v) { top = false; break; } if (top) pk.push([(x + .5) / GN * SPAN - HALF, (y + .5) / GN * SPAN - HALF, v]); }
     pk.sort((a, b) => b[2] - a[2]); const used = new Set();
     for (const h of this.homes) { let b = null, bd = .13; for (const p of pk) if (!used.has(p)) { const d = Math.hypot(p[0] - h.wx, p[1] - h.wz); if (d < bd) { bd = d; b = p; } } let aim = 0; if (b) { used.add(b); h.wx += (b[0] - h.wx) * .12; h.wz += (b[1] - h.wz) * .12; aim = ss(.13, .46, b[2]); } const was = h.g; h.g += (aim - h.g) * .08; h.v = h.v * .9 + (h.g - was) * .1; h.top = Math.max(h.top, h.g); h.x = h.wx * .9; h.z = h.wz * .9; if (!h.said && h.g > .12) { h.said = 1; h.up = this.day; h.o = ++this.rose; if (this.once.shelter) this.note('Another shelter rose', 'rose', h.wx, h.wz); else this.first('shelter', 'The first shelter rose', h.wx, h.wz); } if (!h.low && h.top > .3 && h.g < h.top - .25) { h.low = this.day; this.note('A shelter began to sink', 'sank', h.wx, h.wz); } if (h.low && h.g > h.top - .08) h.low = 0; h.top = Math.max(h.g, h.top - .0006); }
     this.homes = this.homes.filter((h) => !(h.g < .015 && h.age++ > 40));
@@ -427,8 +430,14 @@ class World {
     this.homes.sort((a, b) => b.g - a.g);
   }
   water() {   // where would rain stay?
-    const n = Math.min(150, Math.round(72 * SPAN / 2.4)), b = makeBody(this.g, this.slow, this.homes), P = hollows(floorMap(b, n, .012), n, 5, .006).sort((a, c) => c.vol - a.vol).slice(0, Math.min(10, Math.round(4 * this.room))), old = this.pools;
-    this.pools = P.map((p) => { const x = p.x / .9, z = p.z / .9; let m = null; for (const o of old) if (!o.took && Math.hypot(o.x - x, o.z - z) < .34) { m = o; o.took = 1; break; } return { x, z, area: p.n * (SPAN / n) ** 2, deep: p.vol / p.n, fill: m ? m.fill : 0, born: m ? m.born : 0, dir: 0 }; }); if (this.pools.length > 1) this.pools.sort((a, c) => (c.born ? 1 : 0) - (a.born ? 1 : 0) || c.area - a.area);
+    const n = Math.min(150, Math.round(72 * SPAN / 2.4)), b = makeBody(this.g, this.slow, this.homes, this.vent), V = this.vent, hot = (p) => V && V.g > .3 && Math.hypot(p.x / .9 - V.x, p.z / .9 - V.z) < .16 ? 1 : 0, P = hollows(floorMap(b, n, .012), n, 5, .006).sort((a, c) => hot(c) - hot(a) || c.vol - a.vol).slice(0, Math.min(10, Math.round(4 * this.room))), old = this.pools;
+    this.pools = P.map((p) => { const x = p.x / .9, z = p.z / .9; let m = null; for (const o of old) if (!o.took && Math.hypot(o.x - x, o.z - z) < .34) { m = o; o.took = 1; break; } return { x, z, area: p.n * (SPAN / n) ** 2, deep: p.vol / p.n, fill: m ? m.fill : 0, born: m ? m.born : 0, dir: 0, hot: hot(p) }; }); if (this.pools.length > 1) this.pools.sort((a, c) => a.hot - c.hot || (c.born ? 1 : 0) - (a.born ? 1 : 0) || c.area - a.area);
+  }
+  /* where the heat breaks through, and the channels that lead water to it from the dampest ground around */
+  open() {
+    const far = (x, z, L) => L.reduce((a, o) => Math.min(a, Math.hypot((o.wx ?? o.x) - x, (o.wz ?? o.z) - z)), 1), [x, z] = this.spot((x, z) => this.heat(x, z) + .9 * Math.min(.6, far(x, z, this.pools)) + .8 * Math.min(.4, far(x, z, this.homes)), 60, .60), ch = [], R = .55 * this.g;
+    for (let k = 0; k < 6; k++) { const a0 = k / 6 * 6.2832 + .5 * this.U(); let b = null, bv = -9; for (let j = 0; j < 14; j++) { const a = a0 + (this.U() - .5) * .8, d = R * (.45 + .75 * this.U()), X = x + Math.cos(a) * d, Z = z + Math.sin(a) * d; if (!this.inside(X, Z, .9)) continue; const v = this.DW[cell(X, Z)] + .3 * this.U(); if (v > bv) { bv = v; b = [X, Z]; } } if (!b) continue; const P = [], w1 = (this.U() - .5) * .5, w2 = (this.U() - .5) * .3; for (let i = 0; i <= 12; i++) { const u = i / 12, s = Math.sin(u * 3.1416) * w1 + Math.sin(u * 6.2832) * w2, dx = x - b[0], dz = z - b[1]; P.push([+(b[0] + dx * u - dz * s).toFixed(4), +(b[1] + dz * u + dx * s).toFixed(4)]); } ch.push(P); }
+    this.vent = { x, z, g: .02, day: this.day, ch }; this.first('vent', 'The heat broke through to the top', x, z);
   }
   cov(i) { return this.F[i] * 2; }
   reckon() {
@@ -445,7 +454,11 @@ class World {
     const w = this.wx, cm = this.climate(), day = this.day;
     w.aloft += .012 * (.35 + .65 * cm.mist) * (.4 + this.ground.moving / 50); if (w.left > 0) { w.left--; w.aloft -= .055 * w.rain; if (w.left === 0 || w.aloft < .08) { w.left = 0; w.rain = 0; } } else if (w.aloft > .4 && this.U() < (w.aloft - .38) * .25) { w.left = 3 + (this.U() * 16) | 0; w.rain = .4 + .6 * this.U(); this.first('rain', 'It rained for the first time'); }
     w.aloft = cl(w.aloft, 0, 1); w.hist.push(w.aloft); if (w.hist.length > 24) w.hist.shift();
-    for (const p of this.pools) { const f = p.fill; const kept = cl(this.cov(cell(p.x, p.z)) * 1.3, 0, 1); /* ground that is lived on holds its water longer */ p.fill = cl(p.fill + w.rain * .045 - (.0035 + .002 * (1 - cm.mist)) * (1 - .6 * kept), 0, 1); p.dir = p.dir * .8 + (p.fill - f) * .2; if (!p.born && p.fill > .45) { p.born = day; this.first('pool', 'Water stayed in a hollow', p.x, p.z); } if (p.born && p.fill < .01) { p.born = 0; if (p === this.pools[0]) this.note('The pool dried up', 'dry', p.x, p.z); } }
+    /* the pull squeezes the middle until stone melts there. rain soaks into the ground, and the heat opens channels that push it back up: a pool that fills from below (Ariana, Dec 27) */
+    this.core = ss(.30, .85, pullOf(day)); this.soak = cl((this.soak || 0) + w.rain * .03 - .0015, 0, 1); if (this.core > .02) this.first('warming', 'It grew warm, deep below'); if (this.core > .45) this.first('melt', 'Stone melted in the middle of it');
+    if (this.vent) { const V = this.vent; V.g += (1 - V.g) * .02; } else if (this.core > .5 && this.soak > .2 && this.U() < .012) this.open();
+    for (const p of this.pools) { if (p.hot) { const a = p.fill, up = Math.min(this.soak, 1) * this.core * .035; p.fill = cl(p.fill + up - .003, 0, .97); this.soak = Math.max(0, this.soak - .0008); p.dir = p.dir * .8 + (p.fill - a) * .2; if (!p.born && p.fill > .4) { p.born = day; this.first('hotpool', 'Hot water rose and stayed: the volcanic pool', p.x, p.z); } continue; }
+      if (this.soak > .1) p.fill = Math.min(1, p.fill + .0010 * this.soak); const f = p.fill; const kept = cl(this.cov(cell(p.x, p.z)) * 1.3, 0, 1); /* ground that is lived on holds its water longer */ p.fill = cl(p.fill + w.rain * .045 - (.0035 + .002 * (1 - cm.mist)) * (1 - .6 * kept), 0, 1); p.dir = p.dir * .8 + (p.fill - f) * .2; if (!p.born && p.fill > .45) { p.born = day; this.first('pool', 'Water stayed in a hollow', p.x, p.z); } if (p.born && p.fill < .01) { p.born = 0; if (p === this.pools[0]) this.note('The pool dried up', 'dry', p.x, p.z); } }
     for (let i = 0; i < GN * GN; i += 1) { if (((i ^ day) & 3) !== 0) continue; const X = (i % GN + .5) / GN * SPAN - HALF, Z = (((i / GN) | 0) + .5) / GN * SPAN - HALF; if (!this.inside(X, Z, 1.1)) { this.DW[i] = 0; continue; } const u = this.heat(X, Z), aim = cl((.60 - u) * 2.6, 0, 1) * (.45 + .4 * w.aloft + .3 * w.rain) * (1 - .6 * cl(this.cov(i), 0, 1)); this.DW[i] += (aim - this.DW[i]) * .12; }
     /* the old go, the young come, only as many as the world can hold */
     const k = this.u * this.room, left = []; for (const c of this.cre) { if (this.t - c.born < c.life) { left.push(c); continue; } if (c.kind === 'snail') this.give(c); } this.cre = left;
@@ -525,7 +538,7 @@ Object.assign(World.prototype, Voices);
 /* keeps the world alive away from the page */
 const LIVE_ = typeof LIVE === 'undefined' ? { watched: () => true } : LIVE; let W = null, rate = 0, acc = 0, last = 0, H = .024, skinAt = -1e9, skinT = 0, fieldAt = -1, statAt = 0, skip = 0, spN = 0, ask = 0;
 const KIND = { snail: 0, dew: 1, pond: 2, cup: 3, drift: 4, deep: 5, speck: 6 };
-function sendSkin() { const s = skin(W, H * Math.pow(Math.max(1, W.g / 1.03), .45)); skinAt = W.t; skinT = performance.now(); const m = { k: 'skin', n: s.n, span: s.span, pos: s.pos, nor: s.nor, lit: s.lit, idx: s.idx, floor: s.floor, top: s.top, low: s.low, ceil: s.ceil, wet: s.wet, gs: s.gs, slow: W.slow }; postMessage(m, [s.pos.buffer, s.nor.buffer, s.lit.buffer, s.idx.buffer, s.floor.buffer, s.top.buffer, s.low.buffer, s.ceil.buffer]); }
+function sendSkin() { const s = skin(W, H); skinAt = W.t; skinT = performance.now(); const V0 = W.vent, m = { k: 'skin', core: W.core || 0, vent: V0 ? { x: V0.x * .9, z: V0.z * .9, g: V0.g, ch: V0.ch.map((P) => P.map((q) => [q[0] * .9, q[1] * .9])) } : null, flat: s.flat, up: s.up, bent: s.bent, outw: s.outw, tops: s.tops, deep: s.deep, pull: s.pull, ax: s.ax, gain: s.gain, n: s.n, span: s.span, pos: s.pos, nor: s.nor, lit: s.lit, idx: s.idx, floor: s.floor, top: s.top, low: s.low, ceil: s.ceil, wet: s.wet, gs: s.gs, slow: W.slow }; postMessage(m, [s.pos.buffer, s.nor.buffer, s.lit.buffer, s.idx.buffer, s.floor.buffer, s.top.buffer, s.low.buffer, s.ceil.buffer, s.flat.buffer, s.up.buffer, s.bent.buffer, s.outw.buffer, s.tops.buffer]); }
 function sendField() { fieldAt = W.t; const n = GN * GN, a = new Uint8Array(n * 4), v = []; for (let i = 0; i < n; i += 7) if (W.RE[i] > 0) v.push(W.RE[i]); v.sort((p, q) => p - q); const re = (v[Math.floor(v.length * .96)] || 0) + 1e-5; const hs = W.homes.filter((h) => h.g > .02);
   for (let i = 0; i < n; i++) { const x = ((i % GN + .5) / GN * SPAN - HALF) * .9, z = ((((i / GN) | 0) + .5) / GN * SPAN - HALF) * .9; let r = 0; for (const h of hs) { const d = (x - h.x) * (x - h.x) + (z - h.z) * (z - h.z); if (d < .6) r = Math.max(r, h.g * Math.exp(-d / (.045 + .06 * h.g))); } a[i * 4] = cl(Math.max(r * 1.05, W.F[i] * 2) / 1.2, 0, 1) * 255; a[i * 4 + 1] = cl(W.RE[i] / re / 1.3, 0, 1) * 255; a[i * 4 + 2] = cl(Math.abs(W.F[i] - W.OLD[i]) * 5, 0, 1) * 255; a[i * 4 + 3] = cl(W.DW[i], 0, 1) * 255; } const len = Float32Array.from(W.LG); W.blur(len, 1.1); for (let i = 0; i < n; i++) len[i] = W.hair(Math.max(0, len[i])); postMessage({ k: 'field', t: W.t, len, st: Float32Array.from(W.ST), n: GN, span: SPAN, a, slow: W.slow, gs: W.g / 1.03, food: Float32Array.from(W.food.flatMap((q) => [q.x * .9, q.z * .9, q.am / q.cap, q.k, q.own, W.inside(q.x, q.z, 1) ? 1 : 0])), pits: W.pits.map((p) => [p.x * .9, p.z * .9, p.fill, p.d]), flora: W.flora.map((F) => ({ k: F.k, f: F.f, g: F.g, twin: F.twin, name: F.name, bad: F.bad, feed: F.feed, juice: F.juice })), plants: W.plants.map((p) => [Math.round(p.s * 1e5), p.k, p.x * .9, p.z * .9, p.am, p.s]) }, [a.buffer, len.buffer]); }
 function sendState() {
@@ -542,7 +555,7 @@ function mind(q) { const p = q.aim, t = q.doing === 'going to' || q.doing === 'g
   const kinds = q.con.map((c) => c.q[0].m), eat = (c) => c && c.q[0].m; const L = q.know.map((k) => { const c = q.con[+(k.key.match(/^(?:eat|drink|bad|apart)(\d+)$/) || [])[1]]; return { key: k.key.replace(/\d+$/, ''), words: k.words, y: (k.t - q.born) / TPD / YEAR, as: c ? like(c.f) : null, w: k.key.startsWith('say"') || k.key.startsWith('ear"') ? k.key.slice(4) : null }; });
   return { id: q.id, name: q.name, form: q.form, age: q.age(W), stage: q.stage(W), gen: q.gen, dead: !!q.dead, cause: q.cause, need: q.need.slice(), health: q.health, doing: q.sleep ? (q.dream ? 'dreaming' : 'asleep') : q.doing, what, why: p ? p.why : '', dream: q.sleep && q.dream ? (q.dream.joined ? 'digging, and water' : like((q.con[q.dream.c] || { f: null }).f)) : null, mem: q.mem.length, kinds: q.con.length, dreams: q.dreams, meals: q.stat.meals, drinks: q.stat.drinks, digs: q.stat.digs, sick: q.stat.sick || 0, self: q.self.sure, bond: b, know: L, places: q.id === ask ? q.mem.slice().sort((a, b) => b.s - a.s).slice(0, 12).map((m) => [m.x * .9, m.z * .9, m.s, m.o[5] > .1 ? 2 : m.o[1] < -.03 ? 1 : 0]) : [] }; }
 /* what its own kind of thing most resembles, for us to read. it has no such words */
-function like(f) { if (!f) return null; let b = null, bd = .36; const T = [['water', [1, 0, 0, 0, .3, .1, .9, 0]], ['dug water', [.95, 0, 0, 0, .3, .1, .25, 0]], ['dew', [.45, 0, 0, 0, .2, 0, .6, 0]], ['gold food', [0, 1, 0, 0, .5, 0, .2, 0]], ['pink food', [0, 0, 1, 0, .5, 0, .2, 0]], ['violet food', [0, 0, 0, 1, .5, 0, .2, 0]], ['mist cup', [.35, 0, 0, 0, .5, 0, .3, 0]], ...W.flora.map((F) => [F.name, F.f])]; for (const [n, g] of T) { let d = 0; for (let i = 0; i < 8; i++) d += (g[i] - f[i]) ** 2; d = Math.sqrt(d); if (d < bd) { bd = d; b = n; } } return b; }
+function like(f) { if (!f) return null; let b = null, bd = .36; const T = [['water', [1, 0, 0, 0, .3, .1, .9, 0]], ['hot water', [1, 0, 0, 0, .95, .1, .9, 0]], ['dug water', [.95, 0, 0, 0, .3, .1, .25, 0]], ['dew', [.45, 0, 0, 0, .2, 0, .6, 0]], ['gold food', [0, 1, 0, 0, .5, 0, .2, 0]], ['pink food', [0, 0, 1, 0, .5, 0, .2, 0]], ['violet food', [0, 0, 0, 1, .5, 0, .2, 0]], ['mist cup', [.35, 0, 0, 0, .5, 0, .3, 0]], ...W.flora.map((F) => [F.name, F.f])]; for (const [n, g] of T) { let d = 0; for (let i = 0; i < 8; i++) d += (g[i] - f[i]) ** 2; d = Math.sqrt(d); if (d < bd) { bd = d; b = n; } } return b; }
 function tongue() { const K = Object.keys(W.words).map((k) => [k, W.words[k]]).filter((e) => e[1].n > 1).sort((a, b) => b[1].n - a[1].n).slice(0, 24); return { total: W.said_ || 0, kinds: Object.keys(W.words).length, list: K.map(([k, w]) => { const g = W.guess(k); return { k, p: w.p, n: w.n, by: Object.keys(w.by).map(Number), day: w.day, last: w.last, g: g[0], c: g[1] }; }), log: W.log.slice(-7).reverse(), yours: Object.keys(W.yours).length }; }
 function sendStat() {
   statAt = performance.now(); const n = {}; for (const c of W.cre) n[c.kind] = (n[c.kind] || 0) + 1; n.vel = W.vel.alive;
@@ -550,7 +563,8 @@ function sendStat() {
   const F = (x, z) => Math.round(50 + 42 * W.heat(x, z) - 4 * W.wx.rain);
   postMessage({ k: 'stat', t: W.t, day: W.day, n, g: W.g, ground: W.ground, wx: { aloft: W.wx.aloft, rain: W.wx.rain, hist: W.wx.hist }, pools: W.pools.filter((p) => p.born).length, food: W.food.filter((q) => W.inside(q.x, q.z, 1)).length, ev: W.ev.slice(-60), once: W.once,
     homes: W.homes.filter((h) => h.said && h.g > .05).map((h) => ({ n: h.n, o: h.o, x: h.x, z: h.z, g: h.g, v: h.v, up: h.up, low: h.low, f: F(h.wx, h.wz), snails: near(h.wx, h.wz, .2, 'snail') })),
-    pool: W.pools[0] && W.pools[0].born ? { x: W.pools[0].x * .9, z: W.pools[0].z * .9, fill: W.pools[0].fill, dir: W.pools[0].dir, born: W.pools[0].born, f: F(W.pools[0].x, W.pools[0].z) } : null,
+    q: W.q, core: W.core || 0, soak: W.soak || 0, hot: W.vent && W.vent.g > .1 ? { x: W.vent.x * .9, z: W.vent.z * .9, g: W.vent.g, day: W.vent.day, fill: (W.pools.find((p) => p.hot) || { fill: 0 }).fill, f: Math.round(100 + 62 * (W.core || 0)) } : null,
+    pool: W.pools[0] && W.pools[0].born && !W.pools[0].hot ? { x: W.pools[0].x * .9, z: W.pools[0].z * .9, fill: W.pools[0].fill, dir: W.pools[0].dir, born: W.pools[0].born, f: F(W.pools[0].x, W.pools[0].z) } : null,
     warm: { x: W.warm.x * .9, z: W.warm.z * .9, f: F(W.warm.x, W.warm.z), cups: near(W.warm.x, W.warm.z, .3, 'cup') }, cool: { x: W.cool.x * .9, z: W.cool.z * .9, f: F(W.cool.x, W.cool.z), dew: near(W.cool.x, W.cool.z, .35, 'dew') },
     vel: { gen: W.vel.gen, day: W.vel.day, alive: W.vel.alive, gone: W.vel.gone, came: W.vel.came, ground: W.vel.ground, mem: W.vel.mem, mean: W.vel.mean, x: mean('x') * .9, z: mean('z') * .9, f: vs.length ? F(mean('x'), mean('z')) : 0 }, skip, skill: W.skill, sp: W.sp.map((s) => ({ k: s.k, name: s.name, from: s.from, way: s.way, seek: s.seek, hue: s.hue, far: s.far, born: s.born, gone: s.gone })), who: who(), folk: W.folk.map(mind), second: W.second, came: W.came, tongue: W.folk.length ? tongue() : null });
 }
