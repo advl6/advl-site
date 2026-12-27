@@ -4,7 +4,11 @@
 //    her own sign-in (a passphrase, set once with a one-time setup code), and the morning "did you wear it?" push (cron, Web Push).
 //    Wishlist links are watched for price and stock (hourly cron, each link about every 6 hours) and alert by push (12/20);
 //    shop pictures and described pieces become cut-out PNGs (Images binding, background removal); described pieces are drawn by Workers AI.
+// 3. /api/world/* is the world (Ariana's simulated world, 12/26): it lives in one Durable Object (world/home.js, binding WORLD), page at /world, same passphrase as her closet.
 // Everything else goes straight to the files.
+
+import { World } from './world/home.js';
+export { World };
 
 const SETUP_HASH = '761dd3088a1d1c884b36f7d4a2f1dfceba82fc1a68bb6f4832e3f761bfbf0f6d'; // sha-256 of the one-time setup code given to Ariana in chat
 const ZONE = 'America/Los_Angeles';
@@ -19,6 +23,12 @@ export default {
       const headers = new Headers(res.headers);
       headers.set('Cache-Control', 'no-store');
       return new Response(res.body, { status: res.status, headers });
+    }
+    if (url.pathname.startsWith('/api/world/')) {
+      if (!env.WORLD) return J({ error: 'asleep' }, 503);
+      let owner = false; try { await schema(env); owner = (await signedIn(request, env)) === ''; } catch (e) {}
+      const h = new Headers(request.headers); h.set('x-world-owner', owner ? '1' : '0'); h.delete('authorization');
+      return env.WORLD.get(env.WORLD.idFromName('ariana')).fetch(new Request(request, { headers: h }));
     }
     if (url.pathname.startsWith('/api/closet/')) {
       request.ctx = ctx;   // lets a test notification go out a little later (push/test with delay)

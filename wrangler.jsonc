@@ -20,6 +20,9 @@
   // Workers AI draws described pieces; the Images binding cuts pictures out of their backgrounds
   "ai": { "binding": "AI" },
   "images": { "binding": "IMAGES" },
+  // the world (12/26): one Durable Object that never sleeps, page at /world
+  "durable_objects": { "bindings": [{ "name": "WORLD", "class_name": "World" }] },
+  "migrations": [{ "tag": "world-1", "new_sqlite_classes": ["World"] }],
   "triggers": {
     // every 15 minutes: notifications at the times set in the app (settings ⋯); wishlist links are checked hourly
     "crons": ["*/15 * * * *"]

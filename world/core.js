@@ -1,0 +1,533 @@
+/* made by the world's build script from sim, mind, voice and worker. edit those, not this. */
+export function makeCore(postMessage) {
+let onmessage = null; const LIVE = { watched: () => false };
+/* The world's living logic. No drawing here, and no page: it runs the same in a browser worker or on the PC by itself.
+   24 ticks are one world day. One world day is one minute out here. */
+const TPD = 24, YEAR = 360, G0 = .42;
+/* the map under the world. It gets wider as the world does. */
+let GN = 128, SPAN = 2.4, HALF = 1.2;
+const MAXN = 320, setMap = (n, span) => { GN = n; SPAN = span; HALF = span / 2; };
+const cl = (x, a, b) => x < a ? a : x > b ? b : x, ss = (a, b, x) => { x = cl((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+const cell = (x, z) => { const i = cl(((z + HALF) / SPAN * GN) | 0, 0, GN - 1), j = cl(((x + HALF) / SPAN * GN) | 0, 0, GN - 1); return i * GN + j; };
+const turn = (a) => { a %= 6.283185307; return a > 3.14159265 ? a - 6.283185307 : a < -3.14159265 ? a + 6.283185307 : a; };
+const GENES = ['lift', 'skirt', 'foot', 'coil', 'feel', 'garden', 'size', 'match'];
+const FIRST = [.92, .28, .03, .02, .10, .05, .30, .05];
+const VN = 90, SEASON = 90, LINE = 4980;
+
+/* ---------- the body as a shape ---------- */
+/* a slow wave of change passes through the body; where it is, the ground is warm */
+function heatAt(x, z, slow, gs) { x /= gs; z /= gs; return .5 + .36 * Math.sin(2.9 * x - .9 * z + 2.6 + .9 * Math.sin(2.6 * z + slow) - slow * 3.2) + .16 * Math.sin(3.4 * z + 2.2 * x + 1.1 * Math.sin(3 * x) + slow * 2); }
+function makeBody(size, slow, homes) {
+  const gs = size / 1.03, th = Math.pow(gs, .75), H = homes.filter((h) => h.g > .04).slice(0, 24);
+  const col = (x, z) => {
+    const ang = Math.atan2(z * 1.35, x), R = .93 * gs * (1 + .10 * Math.sin(2 * ang + .6 + slow * .3) + .07 * Math.sin(3 * ang + 2 - slow * .4) + .035 * Math.sin(5 * ang + slow));
+    const r = Math.sqrt(x * x + 1.75 * z * z), a = x * .80 + z * .60, b = -x * .6 + z * .8;
+    let q = 1; for (const h of H) { const d = Math.hypot(x - h.x, z - h.z); q *= 1 - .80 * h.g * Math.exp(-d * d / .055); }
+    const f = (.070 * Math.sin(7.5 * a + 1.9 * Math.sin(2.6 * b + slow) + slow * .8) + .035 * Math.sin(11.2 * a + 3 * b + 2.2 * Math.sin(3.1 * a - slow)) + .085 * Math.sin(2.3 * b + 1.2 + slow * .5)) * th + .05 * (heatAt(x, z, slow, gs) - .5) * th;
+    const t = f * q, e = 1 - ss(R * .55, R * 1.02, r);
+    return [r - R, t + .02 - (1 - e) * .22 * th, (-.10 - .42 * Math.sqrt(cl(1 - r * r / (R * R), 0, 1))) * th + .4 * t];
+  };
+  const smin = (a, b, k) => { const h = cl(.5 + .5 * (b - a) / k, 0, 1); return b * (1 - h) + a * h - k * h * (1 - h); };
+  const at = (x, y, z, c) => {
+    let d = (y - c[1]) * .62; d = -smin(-d, -((c[2] - y) * .6), .07 * th); d = -smin(-d, -(c[0] * .62), .10 * th);
+    for (let i = 0; i < H.length; i++) {
+      const h = H[i], g = h.g, k = h.k, rr = .10 + .15 * g, cy = -.02 - rr * (1 - ss(0, 1, g)) * .95 + .01, qx = x - h.x, qy = (y - cy) * .92, qz = z - h.z, fl = qx * qx + qz * qz; if (fl > (rr + .5) * (rr + .5)) continue; const L = Math.sqrt(qx * qx + qy * qy + qz * qz);
+      if (L > rr + .5) continue;
+      if (L > rr * 1.25 + .02) { const s = L - rr * 1.12; d = smin(d, s * .8 + .02, .03 + .055 * g); continue; }
+      const an = Math.atan2(qz, qx), w = rr * (1 + .055 * Math.sin(5 * an + k * 2 + slow) + .05 * Math.sin(3 * an + 8 * qy + k));
+      let sh = Math.abs(L - w) - (.020 + .012 * g), ox = k % 2 ? .42 : -.30, oy = .34 - .20 * g, il = 1 / Math.sqrt(ox * ox + oy * oy + 1);
+      const op = (qx * ox + qy * oy + qz) * il - (rr * (.30 - .10 * (1 - g)) + .022 * Math.sin(9 * an + k) + .03 * Math.sin(8 * qx / rr + 3 * k));
+      sh = -smin(-sh, -op, .022); d = smin(d, sh * .8, .03 + .055 * g);
+      if (y < cy + .05) { const bw = qx * qx + qz * qz; d += .026 * g * Math.exp(-bw / (rr * rr * .35)); }
+    }
+    return d;
+  };
+  return { col, at, gs, th, H };
+}
+/* fill hollows with water up to where it would spill over */
+function flood(h, n) {
+  const N = n * n, fill = new Float32Array(N).fill(1e9), heap = [], seen = new Uint8Array(N);
+  const push = (v, i) => { let k = heap.length; heap.push([v, i]); while (k) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
+  const pop = () => { const t = heap[0], l = heap.pop(); if (heap.length) { heap[0] = l; let k = 0; for (;;) { let c = 2 * k + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[k][0] <= heap[c][0]) break; [heap[c], heap[k]] = [heap[k], heap[c]]; k = c; } } return t; };
+  for (let i = 0; i < N; i++) if (h[i] < -5) { seen[i] = 1; fill[i] = -9; push(-9, i); }
+  while (heap.length) { const [e, i] = pop(), y = (i / n) | 0, x = i % n; for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + a, Y = y + b; if (X < 0 || Y < 0 || X >= n || Y >= n) continue; const j = Y * n + X; if (seen[j]) continue; seen[j] = 1; fill[j] = Math.max(e, h[j]); push(fill[j], j); } }
+  return fill;
+}
+function hollows(h, n, minCells, minDeep) {
+  const fill = flood(h, n), lab = new Int16Array(n * n), out = [];
+  for (let i = 0; i < n * n; i++) {
+    if (lab[i] || h[i] < -5 || fill[i] - h[i] < minDeep) continue;
+    const id = out.length + 1, st = [i], P = { id, n: 0, x: 0, z: 0, spill: fill[i], low: 9, vol: 0, cells: [] }; lab[i] = id;
+    while (st.length) { const c = st.pop(), x = c % n, y = (c / n) | 0; P.n++; P.x += x; P.z += y; P.low = Math.min(P.low, h[c]); P.vol += fill[c] - h[c]; P.cells.push(c); for (const j of [x + 1 < n ? c + 1 : -1, x ? c - 1 : -1, y + 1 < n ? c + n : -1, y ? c - n : -1]) if (j >= 0 && !lab[j] && h[j] > -5 && fill[j] - h[j] >= minDeep) { lab[j] = id; st.push(j); } }
+    P.x = (P.x / P.n + .5) / n * SPAN - HALF; P.z = (P.z / P.n + .5) / n * SPAN - HALF; if (P.n >= minCells) out.push(P);
+  }
+  return out;
+}
+function floorMap(body, n, step) {
+  const h = new Float32Array(n * n).fill(-9);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = (i + .5) / n * SPAN - HALF, z = (j + .5) / n * SPAN - HALF, c = body.col(x, z); if (c[0] > .06) continue;
+    let was = 9, inn = false; for (let y = -.55; y < .34; y += step) { const d = body.at(x, y, z, c); if (d < 0) inn = true; else if (inn) { h[j * n + i] = y - step * d / (d - was); break; } was = d; }
+  }
+  return h;
+}
+
+/* The one who comes. Its body feels; its mind starts empty.
+   Nothing in here tells it what water is, what food is, or what to do when it feels something. It can only try, notice what changed in its body, and remember. */
+const NEED = ['hunger', 'thirst', 'cold', 'tired', 'alone', 'sick'], ACT = ['mouth', 'hands', 'watch', 'lean'], PART = 10;   // ten small moments to a tick
+class Inhabitant {
+  constructor(w, x, z, form) {
+    this.id = w.id++; this.form = form || 'A'; this.x = x; this.z = z; this.an = w.U() * 6.28; this.born = w.t; this.life = (80 + 40 * w.U()) * YEAR * TPD; this.seed = w.U() * 50; this.lk = [0, 1, 2, 3].map(() => w.U());
+    this.need = [.35, .30, .10, .10, .05, 0]; this.ate = []; this.brew = []; this.health = 1; this.x0 = x; this.z0 = z; this.sp = 0; this.v = { say: {}, ear: {}, last: -9 }; this.now = []; this.words = []; this.sig = null; this.hark = -99; this.call = null; this.atT = -9; this.from = []; this.gen = 1; this.mix = form === 'B' ? 1 : 0; this.name = form === 'B' ? 'Limacella' : 'Stellari'; this.up = 0; this.sleep = 0; this.dead = 0; this.cause = '';
+    this.con = []; this.mem = []; this.bond = {}; this.trace = []; this.know = []; this.seen = {}; this.plan = null; this.doing = 'waking'; this.pause = 0; this.dream = null; this.dreams = 0; this.curious = .7 + .3 * w.U();
+    this.look = { n: 0, good: .10 }; this.self = { n: 0, sure: 0 }; this.stat = { meals: 0, drinks: 0, tries: 0, day0: [], first: {}, waits: [], since: null, digs: 0 }; this.pits = 0;
+  }
+  size(w) { return .38 + .62 * Math.pow(cl((w.t - this.born) / (8 * YEAR * TPD), 0, 1), .8); }
+  age(w) { return (w.t - this.born) / (YEAR * TPD); }
+
+  /* ---- what it can sense from here. features only, never names ---- */
+  sense(w, r) {
+    const o = [], x = this.x, z = this.z, put = (X, Z, f, ref, k, a) => { const d = Math.hypot(X - x, Z - z); if (d < r) o.push({ x: X, z: Z, f, ref, k, a, d }); };
+    for (const q of w.food) if (q.am > .03 && w.inside(q.x, q.z, 1)) put(q.x, q.z, [0, q.k === 0 ? 1 : 0, q.k === 1 ? 1 : 0, q.k === 2 ? 1 : 0, .5, 0, .2, 0], q, 'food');
+    for (const p of w.plants) if (p.am > .12) put(p.x, p.z, w.flora[p.k].f, p, 'plant');
+    for (const p of w.pools) if (p.born && p.fill > .06) { const R = Math.sqrt(p.area / 3.14) * .8, d = Math.hypot(p.x - x, p.z - z), k = d > R ? R / d : 0; put(p.x + (x - p.x) * k, p.z + (z - p.z) * k, [1, 0, 0, 0, .3, .1, .9, 0], p, 'pool'); }
+    for (const p of w.pits) if (p.fill > .12) put(p.x, p.z, [.95, 0, 0, 0, .3, .1, .25, 0], p, 'pit');
+    for (const c of w.cre) { if (c.kind === 'deep' || c.kind === 'dew') continue; const m = c.kind === 'cup' ? 0 : 1; put(c.x, c.z, [c.kind === 'cup' ? .35 : .1, 0, 0, 0, .5, m, c.kind === 'snail' ? .5 : .3, c.kind === 'drift' ? 1 : 0], c, c.kind === 'cup' ? 'cup' : 'other', c.id); }
+    for (const q of w.folk) if (q !== this && !q.dead) put(q.x, q.z, [.2, .4, 0, 0, .6, 1, 1, 0], q, 'folk', q.id);
+    const I = cell(x, z), wet = (X, Z, d) => { const J = cell(X, Z); if (w.DW[J] > .32) { o.push({ x: X, z: Z, f: [.45, 0, 0, 0, .2, 0, .6, 0], ref: J, k: 'dew', d }); return 1; } }; if (!wet(x, z, 0)) for (let k = 0; k < 6; k++) { const a = this.an + (k - 2.5) * 1.05, d = r * (.4 + .5 * w.U()); if (w.inside(x + Math.cos(a) * d, z + Math.sin(a) * d, .9) && wet(x + Math.cos(a) * d, z + Math.sin(a) * d, d)) break; } o.push({ x, z, f: [0, 0, 0, 0, w.heat(x, z), 0, 1, 0], ref: I, k: 'ground', d: 0 });
+    const e = w.eye; if (e && e.on && w.t - e.t < 30) put(e.x, e.z, [0, 0, 0, 1, .9, 1, .1, 1], e, 'eye', 'you'); const gl = w.glow; if (gl && gl.s > .2) put(gl.x, gl.z, [0, .5, 0, 0, 1, .2, .5, 1], gl, 'glow', 'you');
+    for (const h of w.homes) if (h.g > .3) put(h.wx, h.wz, [0, 0, 0, 0, .55, 0, 1, .6], h, 'home'); return o;
+  }
+  /* sorting the world into kinds of its own making */
+  kind(f) { let b = null, bd = 9; for (const c of this.con) { let d = 0; for (let i = 0; i < 8; i++) d += (c.f[i] - f[i]) ** 2; d = Math.sqrt(d); if (d < bd) { bd = d; b = c; } } if (b && bd > .42) b = null; if (b) { b.n++; const k = b.near ? 0 : 1 / Math.min(60, b.n + 1); for (let i = 0; i < 8; i++) b.f[i] += (f[i] - b.f[i]) * k; return b; } if (!b) { b = { id: this.con.length, f: f.slice(), n: 0, q: ACT.map(() => ({ n: 0, m: [0, 0, 0, 0, 0, 0] })), corr: 0, cn: 0 }; if (this.con.length < 40) this.con.push(b); } b.n++; const k = 1 / Math.min(60, b.n + 1); for (let i = 0; i < 8; i++) b.f[i] += (f[i] - b.f[i]) * k; return b; }
+
+  /* ---- what really happens when it does a thing. this is the world's side, it isn't told ---- */
+  happen(w, t, a) {
+    const o = [0, 0, 0, 0, 0, 0], S = this.size(w), eat = (k) => { t.ref.am = Math.max(0, t.ref.am - .012 * S); o[0] = -.42 * w.taste[k]; };
+    if (a === 0) { if (t.k === 'food') eat(t.ref.k); else if (t.k === 'plant') { const F = w.flora[t.ref.k]; t.ref.am = Math.max(0, t.ref.am - .18 * S); o[0] = -.40 * F.feed; o[1] = -.10 * F.juice; if (F.bad) { const b = this.brew[this.brew.length - 1]; if (this.plan && this.plan.sips && b) b.bad = Math.min(1, b.bad + .12); else this.brew.push({ t: w.t + F.wait, bad: F.bad }); } } else if (t.k === 'pool') { o[1] = -.40; t.ref.fill = Math.max(0, t.ref.fill - .0012 * S); } else if (t.k === 'pit') { o[1] = -.40; t.ref.fill = Math.max(0, t.ref.fill - .055 * S); } else if (t.k === 'cup') o[1] = -.18; else if (t.k === 'dew') { o[1] = -.20 * Math.min(1, w.DW[t.ref] * 1.6); w.DW[t.ref] *= .8; } else if (t.k === 'other') o[4] = .02; }
+    else if (a === 1) { if (t.k === 'ground' || t.k === 'dew') w.dig(this, t.x, t.z, .22 * S); else if (t.k === 'glow') o[4] = -.06 * (.4 + (this.bond.you || 0)); else if (t.k === 'other' || t.k === 'folk') o[4] = -.05 * (t.k === 'folk' ? 2 : 1) * (.4 + (this.bond[t.a] || 0)); }
+    else if (a === 2) { if (t.k === 'eye' || t.k === 'glow') o[4] = -.05 * (.4 + (this.bond.you || 0)); else if (t.k === 'other' || t.k === 'folk') o[4] = -.03 * (t.k === 'folk' ? 2 : 1) * (.4 + (this.bond[t.a] || 0)); }
+    else { o[3] = -.03; if (t.k === 'glow') { o[2] = -.18; o[4] = -.06 * (.4 + (this.bond.you || 0)); } if (t.k === 'home' || w.heat(t.x, t.z) > .6) o[2] = -.12; if (t.k === 'other' || t.k === 'folk') o[4] = -.06 * (t.k === 'folk' ? 2 : 1) * (.4 + (this.bond[t.a] || 0)); }
+    for (let i = 0; i < 6; i++) { const was = this.need[i]; this.need[i] = cl(was + o[i], 0, 1); o[i] = this.need[i] - was; } return o;
+  }
+  /* noticing. the smaller the surprise, the less it changes its mind */
+  learn(q, o, k, was, slow) { if (this.numb) return 0; let s = 0; const r = k ?? Math.max(.18, 1 / (q.n + 1)); for (let i = 0; i < (k == null ? 5 : 6); i++) { if (was && q.m[i] < 0 && was[i] < -q.m[i]) continue; /* it wasn't thirsty, so this says nothing about water */ const e = o[i] - q.m[i]; s += Math.abs(e); q.m[i] += e * (slow && q.m[i] < 0 && !o[i] ? .02 : r); /* what the hands do may only pay later */ } if (k == null) q.n++; return s; }
+  keep(w, t, c, a, o, big) {   // a place worth keeping, or worth avoiding
+    if (this.numb) return; let m = this.mem.find((p) => p.c === c.id && Math.hypot(p.x - t.x, p.z - t.z) < (t.k === 'pool' || t.k === 'dew' ? .14 : .06)); if (!m) { m = { x: t.x, z: t.z, c: c.id, a, s: .1, o: [0, 0, 0, 0, 0, 0], t: w.t, n: 0, who: t.a || 0 }; this.mem.push(m); } m.x = t.x; m.z = t.z; m.n++; m.t = w.t; m.a = a; m.dry = 0; for (let i = 0; i < 6; i++) m.o[i] += (o[i] - m.o[i]) * .4; m.s = Math.min(1, m.s + .10 + big * .7); if (this.mem.length > 60) { let j = 0; for (let i = 1; i < this.mem.length; i++) if (this.mem[i].s < this.mem[j].s) j = i; this.mem.splice(j, 1); }
+  }
+  told(w, key, words) { if (!this.know.some((k) => k.key === key)) this.know.push({ key, words, t: w.t }); }
+
+  /* ---- wanting ---- */
+  worth(q) { let u = 0; for (let i = 0; i < 5; i++) { const n = this.need[i]; u -= q.m[i] * (n * n * 6 + n); } return u - q.m[5] * 1.6; }
+  choose(w, T) {
+    /* places it can see from here that no longer hold what they held */
+    for (const m of this.mem) if (Math.hypot(m.x - this.x, m.z - this.z) < .12 && !(m.dry && w.t - m.dry < TPD) && this.con[m.c]) { const v = this.worth(this.con[m.c].q[m.a]); if (v > .05 && !T.some((t) => t.d < .22 && (t.c.id === m.c || this.worth(t.c.q[m.a]) > v * .4))) { m.s *= .6; m.dry = w.t; } }
+    const call = this.call && w.t - this.call.t < 30 ? this.call : null, stage = this.stage(w); const top = Math.max(this.need[0], this.need[1], this.need[2], this.need[3], this.need[4]), nov = this.curious * (.10 + .22 * top), O = [], S = this.size(w), far = (d) => d * .55 / S; const was = this.was, add = (u, o) => { /* it keeps to what it set out to do, unless something clearly better turns up */ if (was && ((o.m && o.m === was.m) || (o.t && was.t && o.a === was.a && o.t.ref === was.t.ref) || (o.go && was.go && o.go === was.go))) u += o.go ? .04 : .12 + .25 * Math.abs(u); O.push({ u: u + .03 * w.N(), ...o }); }; this.was = null;
+    for (const t of T) { const c = t.c, b = t.a ? this.bond[t.a] || 0 : 0; for (let a = 0; a < 4; a++) { const q = c.q[a]; /* one thing is inborn, as in any newborn: when it hungers or thirsts, it puts things to its mouth */ let u = this.worth(q) + nov * (a === 0 ? 1 + 2.2 * Math.max(this.need[0], this.need[1]) ** 2 : 1) / (1 + q.n * .8) - far(t.d) - .015; if (t.k === 'ground' && a !== 1 && a !== 3) u -= .05; if (b && a > 0) u += b * (this.need[4] * .14 + .02) * (t.k === 'folk' ? 2 : 1); if (call && c.id === call.c) u += .22 * call.g;  add(u, { t, a, why: q.n < 2 ? 'new' : 'seen' }); } }
+    if (call && call.to && Math.hypot(call.to[0] - this.x, call.to[1] - this.z) > .15) add(.5 * call.g * (.2 + this.need[4]) + (call.c >= 0 && this.con[call.c] ? .5 * call.g * Math.max(0, ...this.con[call.c].q.map((q) => this.worth(q))) : 0) - far(Math.hypot(call.to[0] - this.x, call.to[1] - this.z)) * .4, { go: call.to, why: 'called' });
+    for (const m of this.mem) { const c = this.con[m.c]; if (!c) continue; const d = Math.hypot(m.x - this.x, m.z - this.z); if (d < .10 || (m.dry && w.t - m.dry < 2.5 * TPD)) continue; const q = c.q[m.a]; add((this.worth(q) + this.worth({ m: m.o })) * .5 * cl(m.s * 1.5, 0, 1) + (call && m.c === call.c ? .30 * call.g : 0) - far(d) - .02, { m, a: m.a, why: call && m.c === call.c ? 'called' : 'remembered' }); }
+    /* going to see what it hasn't seen */
+    let bx = 0, bz = 0, bv = -9; for (let k = 0; k < 7; k++) { const p = w.spot(() => 0, 1, .86), key = Math.round(p[0] * 6) + ',' + Math.round(p[1] * 6), v = -(this.numb ? 0 : (this.seen[key] || 0)) * .25 - Math.hypot(p[0] - this.x, p[1] - this.z) * .5 + .2 * w.U() - (stage === 0 && this.x0 != null ? .9 * Math.max(0, Math.hypot(p[0] - this.x0, p[1] - this.z0) - .3) : 0); if (v > bv) { bv = v; bx = p[0]; bz = p[1]; } } let best = 0; for (const o of O) if (o.u > best) best = o.u; const nd = Math.max(this.need[0], this.need[1]) ** 2, roam = .05 * this.curious + (stage === 1 ? .05 : 0) * (.3 + this.need[4]) + .10 * (.3 + nd * 2) + (best < nd * 1.3 ? nd * .28 : 0); add(roam, { go: was && was.go ? was.go : [bx, bz], why: 'wandering' });
+    if (this.need[3] > .60) add(this.need[3] ** 4 * 1.1 - 1.2 * Math.max(this.need[0], this.need[1]) ** 2, { sleep: 1, why: 'tired' });
+    if (top < .55) add(.05 * this.curious / (1 + this.self.n * .06) + .01, { me: 1, why: 'itself' });
+    O.sort((a, b) => b.u - a.u); return O[0];
+  }
+
+  /* ---- one small moment ---- */
+  part(w) {
+    if (this.dead) return; const h = 1 / PART, S = this.size(w), N = this.need, age = this.age(w), day = h / TPD;
+    const I = cell(this.x, this.z), warm = w.heat(this.x, this.z), home = w.homes.some((q) => q.g > .3 && Math.hypot(q.wx - this.x, q.wz - this.z) < .16), rest = this.sleep ? .55 : 1;
+    N[0] = Math.min(1, N[0] + day * 1.9 * rest); N[1] = Math.min(1, N[1] + day * 2.3 * rest * (1 + .3 * Math.max(0, warm - .5))); N[2] = cl(N[2] + day * (home ? -3 : (.46 - warm) * 3.2 + (w.wx.rain ? .5 : 0)), 0, 1); N[4] = Math.min(1, N[4] + day * [.35, .65, .5][this.stage(w)]); N[5] = Math.max(0, N[5] - day * .8); if (N[5] > .2) N[1] = Math.min(1, N[1] + day * .5);
+    while (this.ate.length && w.t - this.ate[0].t > 14) { const e = this.ate.shift(), c = this.con[e.c]; if (c && !e.b) c.q[0].m[5] *= .86; }   /* it ate that and nothing came of it */
+    /* what it swallowed comes back to it later. it has to work out what did that */
+    if (this.brew.length && this.brew[0].t <= w.t) { const b = this.brew.shift(); N[5] = Math.min(1, N[5] + b.bad); this.health = Math.max(.08, this.health - .20 * b.bad); this.sleep = 0; this.blame(w, b.bad); if (b.bad > .2) this.utter(w, 'n5'); }
+    /* only thirst and hunger can end it */
+    let bad = 0; if (N[1] >= .999) bad += day / 11; if (N[0] >= .999) bad += day / 18; bad *= age < 1 ? .12 : age < 3 ? .4 : 1; /* the very young live on what they were born with */ this.health = cl(this.health - bad + (bad ? 0 : day * .35), 0, 1); if (this.health <= 0 || w.t - this.born > this.life) { this.dead = w.t; this.cause = this.health > 0 ? 'old age' : N[1] >= .999 ? 'thirst' : 'hunger'; w.lost1(this); return; }
+    const weak = (.60 + .40 * this.health) * (1 - .3 * N[5]); w.P[I] += .03 * S * h; w.TR[I] += .02 * h * S;
+    if (N[1] > .55 && this.stat.since == null) this.stat.since = w.t; const wk = Math.floor(w.t / PART) !== Math.floor((w.t - h) / PART);
+    if (this.sleep) { N[3] = Math.max(0, N[3] - day * 4.4); this.sp = 0; this.up = 0; this.sleep += h; this.doing = 'asleep'; if (this.sleep > 1 && w.U() < h * .8) this.dreaming(w); if (N[3] < .04 || (this.sleep > 2.5 && Math.max(N[0], N[1]) > .97)) { this.sleep = 0; this.dream = null; this.plan = null; } return; }
+    N[3] = Math.min(1, N[3] + day * (1.15 + .5 * N[2])); if (N[3] > .985) { this.sleep = h; this.plan = null; return; }
+    if (this.pause > 0) { this.pause -= h; this.sp = 0; return; }
+    const far = this.up ? .62 : .30;   // on two legs it sees further
+    if (!this.plan || this.plan.until < w.t) { const T = this.sense(w, far * (.6 + .4 * S)); for (const t of T) { t.c = this.kind(t.f); if (t.k !== 'ground' && this.plan && this.plan.go) this.look.good += .02; if (t.k === 'pit' || t.k === 'pool') this.link(w, t); if (t.k !== 'ground' && t.k !== 'dew' && !this.numb) { const m = this.mem.find((p) => p.c === t.c.id && Math.hypot(p.x - t.x, p.z - t.z) < .06); if (m) m.s = Math.min(1, m.s + .01); else if (t.c.q.some((q) => q.n > 1 && this.worth(q) > .02)) this.keep(w, t, t.c, t.c.q.reduce((b, q, i) => this.worth(q) > this.worth(t.c.q[b]) ? i : b, 0), [0, 0, 0, 0, 0, 0], .1); } }
+      this.look.good *= .992; const key = Math.round(this.x * 6) + ',' + Math.round(this.z * 6); this.seen[key] = Math.min(6, (this.seen[key] || 0) + .2); this.plan = this.choose(w, T); this.plan.until = w.t + 5; { let ti = -1, tv = .72; for (let i = 0; i < 5; i++) if (N[i] > tv) { tv = N[i]; ti = i; } if (ti >= 0 && w.U() < .07) this.utter(w, 'n' + ti); else if (w.seen(this) && w.U() < .16 * this.curious) this.utter(w, 'you'); else if (T.some((t) => t.k === 'folk') && w.U() < .05) this.utter(w, 'other'); } if (this.plan.go) this.look.n++; }
+    const p = this.plan, g = p.t || p.m || (p.go ? { x: p.go[0], z: p.go[1] } : null); this.up = 0;
+    if (p.sleep) { this.sleep = h; this.plan = null; return; }
+    if (p.me) { this.self.n++; this.self.sure = 1 - Math.exp(-this.self.n / 40); this.up = w.U() < .3 ? 1 : 0; this.pause = 1.2; this.doing = 'itself'; if (this.self.n === 40) this.told(w, 'self', 'what moves when it moves is itself'); this.plan = null; return; }
+    const tx = p.t && p.t.ref && p.t.ref.kind ? p.t.ref.x : g.x, tz = p.t && p.t.ref && p.t.ref.kind ? p.t.ref.z : g.z, dx = tx - this.x, dz = tz - this.z, d = Math.hypot(dx, dz), reach = p.go ? .05 : .045 + .05 * S; this.doing = p.go ? (p.why === 'called' ? 'going to the voice' : 'wandering') : p.m ? 'going back' : 'going to'; this.aim = p;
+    if (d > reach) { this.an = turn(this.an + cl(turn(Math.atan2(dz, dx) - this.an), -.5, .5) * .6 + .05 * w.N()); const sp = .0137 * (.55 + .45 * S) * weak; const nx = this.x + Math.cos(this.an) * sp, nz = this.z + Math.sin(this.an) * sp; if (w.inside(nx, nz, .95)) { this.x = nx; this.z = nz; } else this.an = turn(Math.atan2(-this.z, -this.x)); this.sp = sp / .0137; if (w.U() < h * .5) { this.was = p; this.plan = null; } return; }
+    this.sp = 0;
+    if (p.go) { this.up = 1; this.pause = .8; this.plan = null; this.doing = 'looking'; return; }
+    if (p.m) { /* is it still there? */ const T = this.sense(w, .13); for (const t of T) t.c = this.kind(t.f); const want = this.con[p.m.c] ? this.worth(this.con[p.m.c].q[p.a]) : 0; let f = null, fv = .3 * want; for (const t of T) { const v = this.worth(t.c.q[p.a]); if (v > fv || t.c.id === p.m.c) { fv = v; f = t; } } if (!f) { p.m.s *= .5; p.m.dry = w.t; if (p.m.s < .04) this.mem.splice(this.mem.indexOf(p.m), 1); this.plan = null; this.pause = .4; return; } p.t = f; p.m = null; return; }
+    /* it does it, and notices what changed */
+    const c = p.t.c, q = c.q[p.a], before = N.slice(), o = this.happen(w, p.t, p.a), s = this.learn(q, o, null, before, p.a === 1); this.stat.tries++; const gain = -o.reduce((a, v, i) => a + v * (before[i] + .3), 0); this.doing = ACT[p.a]; this.at = p.t; this.atT = w.t; this.pause = p.a === 0 ? .55 : p.a === 1 ? .7 : .9; this.up = p.a === 2 && w.U() < .4 ? 1 : 0;
+    if (Math.abs(gain) > .02 || s > .1) this.keep(w, p.t, c, p.a, o, cl(Math.abs(gain) * 1.5, 0, 1)); if (o[1] < -.03 && this.stat.since != null && N[1] < .55) { this.stat.waits.push([(w.t - this.stat.since) / TPD, age]); this.stat.since = null; } const sip = p.a === 0 && (o[1] < -.03 || o[0] < -.03), more = sip && ((o[1] < -.03 && N[1] > .14) || (o[0] < -.03 && N[0] > .14)) && !(p.sips > 9); if (p.a === 0 && !p.sips && o[1] < -.02) { this.stat.drinks++; if (q.n === 3) this.told(w, 'drink' + c.id, 'this eases thirst'); } if (p.a === 0 && !p.sips && o[0] < -.02) { this.stat.meals++; if (q.n === 3) this.told(w, 'eat' + c.id, 'this eases hunger'); }
+    if (gain > .02 || o[5] > 0) this.goes(w, c.id); if (gain > .16 && w.U() < .30) this.utter(w, 'c' + c.id);
+    if (p.t.a && (p.a > 0)) { const b = this.bond[p.t.a] || 0; if (!this.numb) this.bond[p.t.a] = Math.min(1, b + .012 * (1 - b) * (1 + 2 * before[4])); }
+    if (p.a === 0 && !p.sips) { this.ate.push({ c: c.id, x: p.t.x, z: p.t.z, t: w.t, n: q.n, f: p.t.f.slice() }); if (this.ate.length > 14) this.ate.shift(); }
+    if (p.a === 1 && (p.t.k === 'ground' || p.t.k === 'dew')) this.stat.digs++; if (more) { /* the body keeps swallowing while it helps */ p.sips = (p.sips || 0) + 1; this.pause = .3; p.until = w.t + 5; return; } this.plan = null;
+  }
+  /* sick. it goes back over what it put in its mouth: the latest and the least familiar are blamed most */
+  blame(w, s) {
+    this.stat.sick = (this.stat.sick || 0) + 1; if (this.numb || s < .02) return; const L = this.ate; let tot = 0; (this.stat.sickAt = this.stat.sickAt || []).push(this.age(w)); for (const e of L) { e.b = Math.exp(-(w.t - e.t) / (.5 * TPD)) / (1 + e.n * .5); tot += e.b; }
+    const by = new Map(); for (const e of L) { const g = by.get(e.c); if (g) { g.k += e.b / tot; if (e.b > g.e.b) g.e = e; } else by.set(e.c, { k: e.b / tot, e }); }
+    for (const { k, e } of by.values()) { let c = this.con[e.c]; if (!c || k < .15) continue; /* if it knew this one as good, perhaps it was not that one after all: look closer */ let far = 0; for (let i = 0; i < 8; i++) far += (c.f[i] - e.f[i]) ** 2; if (c.q[0].n > 4 && c.q[0].m[5] < .1 && Math.sqrt(far) > .06 && this.con.length < 40 && !this.con.some((d) => { let g = 0; for (let i = 0; i < 8; i++) g += (d.f[i] - e.f[i]) ** 2; return g < .002; })) { const d = { id: this.con.length, f: e.f.slice(), n: 3, near: Math.sqrt(far) * .9, q: c.q.map((q) => ({ n: Math.min(q.n, 2), m: q.m.slice() })), corr: 0, cn: 0 }; c.near = Math.min(c.near || .42, d.near); this.con.push(d); c = d; this.told(w, 'apart' + d.id, 'these two look alike and are not the same'); } c.q[0].m[5] += Math.max(0, s - c.q[0].m[5]) * k; this.keep(w, { x: e.x, z: e.z }, c, 0, [0, 0, 0, 0, 0, s], .3 * k); if (c.q[0].m[5] > .15) this.told(w, 'bad' + c.id, 'this one makes it sick'); }
+  }
+  /* a wet place where it once dug: something to think about tonight */
+  link(w, t) { if (this.numb) return; const r = this.trace.find((q) => !q.met && Math.hypot(q.x - t.x, q.z - t.z) < .05 && w.t - q.t > 2); if (r) { r.met = 1; r.c = t.c.id; r.g = r.c0; } }
+  dreaming(w) {
+    if (this.numb) return; this.dreams++; const M = this.mem; if (!M.length) return; let tot = 0; for (const m of M) tot += m.s; let r = w.U() * tot, m = M[0]; for (const q of M) if ((r -= q.s) <= 0) { m = q; break; }
+    m.s = Math.min(1, m.s * 1.015 + .004 + .03 * Math.max(0, -m.o[1]) + .015 * Math.max(0, -m.o[0])); const c = this.con[m.c]; if (c) this.learn(c.q[m.a], m.o, .03); this.dream = { x: m.x, z: m.z, c: m.c, a: m.a };
+    const k = this.trace.find((q) => q.met === 1); if (k && this.con[k.c]) { const g = this.con[k.g], wet = this.con[k.c].q[0]; if (g) { const q = g.q[1]; for (let i = 0; i < 6; i++) q.m[i] += (wet.m[i] * .55 - q.m[i]) * .30; k.met = 2; this.linked = (this.linked || 0) + 1; if (this.linked === 2) this.told(w, 'dig', 'where it digs, water comes'); this.dream = { x: k.x, z: k.z, c: k.c, a: 1, joined: 1 }; } }
+    for (const q of M) q.s *= .9994; for (let i = M.length - 1; i >= 0; i--) if (M[i].s < .03) M.splice(i, 1);
+  }
+}
+
+/* Voices. It starts with none of this decided: which lights go with what, or whether to signal at all, is up to it.
+   A signal is a few beats of light along its body, each with a place and a length. Out here we keep a record of every one, and guess. */
+const BEAT = 7, sigKey = (p) => p.map(([a, b]) => a + (b ? '-' : '.')).join(''), grip = (E, c) => (E.c[c] || 0) / E.n * (1 - Math.exp(-E.n / 4)), dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const wordBeats = (s) => { const p = []; let h = 7; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; const n = cl(Math.round(s.length * .7), 2, 6); for (let i = 0; i < n; i++) { const c = s.charCodeAt(Math.floor(i * s.length / n)); p.push([(c + (h >>> (i * 3) & 7)) % BEAT, 'aeiouy'.includes(s[Math.floor(i * s.length / n)]) ? 1 : 0]); } return p; };
+const FELT = ['hunger', 'thirst', 'cold', 'tired', 'alone', 'sick'];
+Object.assign(Inhabitant.prototype, {
+  toJSON() { const o = { ...this }; for (const k of ['plan', 'at', 'was', 'call', 'aim']) delete o[k]; return o; },
+  stage(w) { const a = this.age(w); return a < 8 ? 0 : a < 11 ? 1 : 2; },
+  /* it signals. the first time it has something to signal it makes one up, and what gets an answer it does again */
+  utter(w, idea) {
+    const V = this.v; if (this.numb || this.sleep || w.t - V.last < 3) return; V.last = w.t; const L = V.say[idea] || (V.say[idea] = []); let c = null;
+    if (idea[0] === 'c') { const id = +idea.slice(1); let b = .5; for (const k in V.ear) if (k[0] === '"') { const g = grip(V.ear[k], id); if (g > b && w.U() < .6) { b = g; c = L.find((q) => q.k === k); if (!c) { c = { k, p: wordBeats(k.slice(1)), w: .4, n: 0 }; L.push(c); this.told(w, 'say' + k, 'it can make a sound it heard from nowhere'); } } } }
+    if (!c) { let tot = 0; for (const q of L) tot += q.w * q.w; if (!L.length || (L.length < 5 && w.U() < .22 / (1 + 6 * tot))) { let p, k, n = 0; do { p = []; const m = 2 + Math.floor(w.U() * 3); for (let i = 0; i < m; i++) p.push([Math.floor(w.U() * BEAT), w.U() < .35 ? 1 : 0]); k = sigKey(p); } while (Object.values(V.say).some((l) => l.some((q) => q.k === k)) && n++ < 9); c = { k, p, w: .25, n: 0 }; L.push(c); } else { let r = w.U() * tot; for (const q of L) if ((r -= q.w * q.w) <= 0) { c = q; break; } c = c || L[0]; } }
+    c.n++; c.w = Math.min(3, c.w + .03); for (const q of L) if (q !== c) q.w *= .985; V.wait = { idea, k: c.k, t: w.t }; this.sig = { t: w.t, k: c.k, p: c.p }; w.said(this, c.k, c.p);
+  },
+  answered(w, k) { const q = this.v.wait; if (!q || w.t - q.t > 20) return; const c = (this.v.say[q.idea] || []).find((s) => s.k === q.k); if (c) { c.w = Math.min(3, c.w + k); c.ans = (c.ans || 0) + 1; } this.v.wait = null; },
+  /* it hears. a sound means nothing until it keeps coming with something */
+  hears(w, k, from) {
+    if (this.dead || this.numb || this.sleep) return; const V = this.v, you = from === 'you', who = you ? 'you' : from.id; let E = V.ear[k]; if (!E) { const ks = Object.keys(V.ear); if (ks.length > 140) { let b = ks[0]; for (const q of ks) if (V.ear[q].n < V.ear[b].n) b = q; delete V.ear[b]; } E = V.ear[k] = { n: 0, c: {} }; } E.n++;
+    const got = new Set(); for (const r of this.now) if (w.t - r.t < 5) got.add(r.c); if (!you && from.at && dist(from, this) < .7) got.add(this.kind(from.at.f).id); for (const c of got) E.c[c] = (E.c[c] || 0) + 1; this.words.push({ k, t: w.t, got: [...got] }); if (this.words.length > 8) this.words.shift();
+    let b = -1, bg = .30; for (const c in E.c) { const g = grip(E, c); if (g > bg) { bg = g; b = +c; } } this.call = b >= 0 ? { c: b, g: bg, t: w.t } : null; if (!you) { this.call = this.call || { c: -1, g: .25 * this.curious, t: w.t }; this.call.to = [from.x, from.z]; }
+    if (b >= 0 && E.n > 5 && bg > .5) this.told(w, 'ear' + k, you ? 'a sound from nowhere goes with this' : 'when the other makes this, it means this');
+    this.need[4] = Math.max(0, this.need[4] - .05 * (.4 + (this.bond[who] || 0))); this.bond[who] = Math.min(1, (this.bond[who] || 0) + .006); this.hark = w.t; this.pause = Math.max(this.pause, .9); this.answered(w, .30);
+  },
+  /* something just happened to it: any sound still in the air goes with it */
+  goes(w, c) { this.now.push({ t: w.t, c }); if (this.now.length > 6) this.now.shift(); for (const s of this.words) if (w.t - s.t < 5 && !s.got.includes(c)) { s.got.push(c); const E = this.v.ear[s.k]; if (E) E.c[c] = (E.c[c] || 0) + 1; } }
+});
+const Voices = {
+  /* what was going on, as anyone looking on could see it */
+  around(q) { const o = []; let b = -1, bv = .5; for (let i = 0; i < 6; i++) if (q.need[i] > bv) { bv = q.need[i]; b = i; } if (b >= 0) o.push('need:' + FELT[b]); const a = q.at; if (a && this.t - q.atT < 2.5) o.push('at:' + this.nameOf(a)); if (this.seen(q)) o.push('you'); return o; },
+  nameOf(a) { return a.k === 'pool' || a.k === 'pit' || a.k === 'dew' ? 'water' : a.k === 'food' ? 'food' : a.k === 'plant' ? this.flora[a.ref.k].name : a.k === 'cup' ? 'mist cup' : a.k === 'home' ? 'shelter' : a.k === 'folk' ? 'the other' : a.k === 'eye' || a.k === 'glow' ? 'your light' : a.k === 'ground' ? 'ground' : a.ref && a.ref.kind ? (a.ref.kind === 'vel' ? 'vellumi' : a.ref.kind === 'snail' ? 'snail' : a.ref.kind === 'pond' ? 'pond snail' : a.ref.kind === 'drift' ? 'drifter' : (this.sp.find((s) => s.k === a.ref.kind) || { name: 'someone' }).name.toLowerCase()) : 'something'; },
+  seen(q) { const e = this.eye; return !!(e && e.on && this.t - e.t < 30 && (e.who === q.id || Math.hypot(e.x - q.x, e.z - q.z) < .22)); },
+  said(q, k, p) {
+    const c = this.around(q); let W = this.words[k]; if (!W) { const ks = Object.keys(this.words); if (ks.length > 300) { let b = ks[0]; for (const j of ks) if (this.words[j].n < this.words[b].n) b = j; delete this.words[b]; } W = this.words[k] = { n: 0, p, c: {}, by: {}, day: this.day }; if (!this.once.voice) this.first('voice', `${q.name} made its first signal`, q.x, q.z); }
+    W.n++; W.last = this.t; W.by[q.id] = (W.by[q.id] || 0) + 1; for (const j of c) W.c[j] = (W.c[j] || 0) + 1; const heard = []; for (const o of this.folk) if (o !== q && !o.dead && dist(o, q) < .42) { heard.push(o.id); o.hears(this, k, q); if (!o.sleep) q.answered(this, .04); }
+    this.log.push({ t: +this.t.toFixed(1), who: q.id, name: q.name, k, p, c, x: +q.x.toFixed(3), z: +q.z.toFixed(3), need: q.need.map((v) => +v.toFixed(2)), doing: q.doing, heard }); if (this.log.length > 1500) this.log.splice(0, 100); this.said_ = (this.said_ || 0) + 1;
+  },
+  /* the guess, made only from the record: what goes on more when it says this than when it doesn't */
+  guess(k) { const W = this.words[k]; let b = null, bs = 0; for (const c in W.c) { const p = W.c[c] / W.n, r = ((this.base[c] || 0) + 1) / (this.baseN + 4), s = p * (1 - Math.exp(-W.n / 6)) * cl((p / r - 1) / 1.5, 0, 1); if (s > bs) { bs = s; b = c; } } return [b, Math.min(.97, bs)]; },
+  /* the viewer: a voice from nowhere, a light on the ground, a look */
+  speak(text) { const L = String(text).toLowerCase().normalize('NFKD').replace(/[^a-z0-9' ]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 12), o = []; for (const s of L) { this.yours[s] = (this.yours[s] || 0) + 1; o.push({ w: s, p: wordBeats(s) }); for (const q of this.folk) q.hears(this, '"' + s, 'you'); } if (o.length) this.log.push({ t: +this.t.toFixed(1), who: 0, name: 'you', k: '"' + L.join(' '), c: [] }); return o; },
+  echo(k) { const W = this.words[k]; if (!W) return null; for (const q of this.folk) q.hears(this, k, 'you'); this.log.push({ t: +this.t.toFixed(1), who: 0, name: 'you', k, p: W.p, c: [] }); return W.p; },
+  look(e) { this.eye = { ...e, t: this.t }; },
+  touch(x, z, on) { const g = this.glow || (this.glow = { x, z, s: 0 }); g.x = x; g.z = z; g.on = on; if (on) g.t = this.t; if (on) for (const q of this.folk) if (Math.hypot(q.x - x, q.z - z) < .35 && !q.sleep) { q.hark = this.t; q.answered(this, .2); } },
+  /* companions, and after a while perhaps someone new */
+  family() {
+    for (const q of this.folk) if (!q.dead) for (const o of this.folk) if (o.id > q.id && !o.dead) { const k = q.id + '_' + o.id, near = dist(q, o) < .30, b = Math.min(q.bond[o.id] || 0, o.bond[q.id] || 0); if (near && !this.met[k]) { this.met[k] = this.day; if (!q.from.includes(o.id) && !o.from.includes(q.id)) this.note(`${q.name} and ${o.name} met`, 'met', q.x, q.z); }
+      let P = this.pairs[k] || 0; if (near && b > .45 && q.stage(this) === 2 && o.stage(this) === 2 && !q.from.includes(o.id) && !o.from.includes(q.id)) P++; else P = Math.max(0, P - .15); if (P >= 60 && !this.once['pair' + k]) { this.once['pair' + k] = this.day; this.note(`${q.name} and ${o.name} are companions`, 'pair', q.x, q.z); }
+      const n = this.folk.filter((f) => !f.dead).length; if (P > 140 && n < 2 + Math.floor(3 * this.room) && this.day - Math.max(q.gave || -9e9, o.gave || -9e9) > 4 * YEAR && q.health > .7 && o.health > .7 && this.U() < .02) { q.gave = o.gave = this.day; P = 60; this.young(q, o); } if (P > 0) this.pairs[k] = P; else delete this.pairs[k]; }
+  },
+  young(a, b) { const q = new Inhabitant(this, (a.x + b.x) / 2, (a.z + b.z) / 2, this.U() < .5 ? a.form : b.form); this.nYoung = (this.nYoung || 0) + 1; q.name = 'Young ' + this.nYoung; q.from = [a.id, b.id]; q.gen = Math.max(a.gen, b.gen) + 1; q.lk = a.lk.map((v, i) => cl((this.U() < .5 ? v : b.lk[i]) + .12 * this.N(), 0, 1)); q.mix = cl((a.mix + b.mix) / 2 + .22 * this.N(), 0, 1); q.curious = cl((a.curious + b.curious) / 2 + .1 * this.N(), .4, 1.2); for (const p of [a, b]) { q.bond[p.id] = .5; p.bond[q.id] = .6; p.need[4] = 0; } this.folk.push(q); this.note(`${a.name} and ${b.name} have a young one`, 'young', q.x, q.z); return q; }
+};
+
+/* ---------- the world ---------- */
+class World {
+  constructor(seed) {
+    this.s = (seed >>> 0) || 1; this.seed = this.s; this.t = 0; this.g = G0; this.slow = 0; this.id = 1; this.homeId = 0; this.rose = 0; this.sl = [0, 0, 0]; this.sr = [0, 0, 0]; this.sf = new Array(11).fill(0); this.wait = 0; this.wait0 = 0; this.meals = 0; this.skill = { n: 0, knows: 0, raw: 0 }; setMap(128, 2.4); this.n = GN; this.span = SPAN;
+    this.F = new Float32Array(GN * GN); this.P = new Float32Array(GN * GN); this.TR = new Float32Array(GN * GN); this.RE = new Float32Array(GN * GN); this.OLD = new Float32Array(GN * GN); this.DW = new Float32Array(GN * GN); this.Q = new Float32Array(GN * GN);
+    this.folk = []; this.words = {}; this.log = []; this.base = {}; this.baseN = 0; this.yours = {}; this.met = {}; this.pairs = {}; this.eye = null; this.glow = null; this.second = 0; this.pits = []; this.flora = []; this.plants = []; this.sub = 0; this.after = 0; this.came = 0; this.taste = null; this.sp = []; this.spId = 0; this.next = .54; this.homes = []; this.food = []; this.lost = []; this.pools = []; this.ev = []; this.once = {}; this.cre = [];
+    this.wx = { aloft: .3, rain: 0, left: 0, hist: [] }; this.warm = { x: -.2, z: .1, u: .8 }; this.cool = { x: .2, z: 0, u: .2 }; this.ground = { lived: 0, moving: 0, still: 100, dew: 0 };
+    while (this.food.length < 15) { const a = this.U() * 6.2832, d = this.food.length < 4 ? .12 + .24 * this.U() : .15 + .8 * Math.sqrt(this.U()), x = .86 * d * Math.cos(a), z = .66 * d * Math.sin(a); if (this.food.every((q) => Math.hypot(x - q.x, z - q.z) >= .17)) this.food.push({ x, z, am: 1, cap: 1, life: 1, k: this.food.length % 3, own: 0 }); }
+    this.vel = { gen: 1, day: 0, alive: 0, gone: 0, mem: 0, mean: FIRST.slice(), ground: 0, came: 0, all: [] };
+    for (let i = 0; i < VN; i++) this.vel.all.push(this.newVel(null)); this.vel.alive = VN;
+    this.add('snail', 0, 0, .9); { const a = [1, .6, .15], b = []; while (a.length) b.push(a.splice((this.U() * a.length) | 0, 1)[0]); this.taste = b; } this.note('The world began', 'begin'); this.note('The first snail', 'snail', 0, 0);
+    this.reckon();
+  }
+  U() { this.s = (Math.imul(this.s, 1664525) + 1013904223) >>> 0; return (this.s >>> 8) / 16777216; }
+  N() { return Math.sqrt(-2 * Math.log(this.U() + 1e-9)) * Math.cos(6.2832 * this.U()); }
+  get day() { return Math.floor(this.t / TPD); }
+  note(n, k, x, z) { this.ev.push({ d: this.day, n, k, x, z }); if (this.ev.length > 200) this.ev.splice(3, 1); }
+  first(key, n, x, z) { if (!this.once[key]) { this.once[key] = this.day + 1; this.note(n, key, x, z); } }
+  inside(x, z, m) { const g = this.g * m; return x * x / (.7396 * g * g) + z * z / (.4356 * g * g) <= 1; }
+  spot(score, tries, m) { let bx = 0, bz = 0, bv = -1e9; for (let k = 0; k < tries; k++) { const a = this.U() * 6.2832, d = Math.sqrt(this.U()) * this.g * m, x = .86 * d * Math.cos(a), z = .66 * d * Math.sin(a), v = score(x, z); if (v > bv) { bv = v; bx = x; bz = z; } } return [bx, bz, bv]; }
+  heat(x, z) { const g = this.glow; return heatAt(x * .9, z * .9, this.slow, this.g / 1.03) + (g && g.s > .02 ? .5 * g.s * Math.exp(-((x - g.x) ** 2 + (z - g.z) ** 2) / .012) : 0); }
+  /* what a creature does for the world is settled once, at birth. It is never named or shown. */
+  add(kind, x, z, age) {
+    const sp = kind[0] === 'x' ? this.sp.find((s) => s.k === kind) : null, life = (sp ? sp.life : { snail: 14, dew: 1.6, pond: 22, cup: 4, drift: 6, deep: 1e6 }[kind]) * YEAR * (.7 + .6 * this.U());
+    const c = { id: this.id++, kind, x, z, an: this.U() * 6.28, need: .4, af: [.334, .333, .333], acc: 0, carry: 0, ck: 0, big: .75 + .35 * this.U(), born: this.t - (age || 0) * YEAR * TPD, life: life * TPD, seed: this.U() * 50, gift: (this.U() * 8) | 0, way: .4 + .6 * this.U(), tx: x, tz: z, hold: 0 };
+    /* how it looks comes from one of its own kind, never quite the same */
+    const kin = this.cre.filter((o) => o.kind === kind), of = kin.length ? kin[(this.U() * kin.length) | 0].lk : null; c.lk = [0, 1, 2, 3, 4, 5].map((i) => { let v = of ? of[i] + .24 * this.N() : this.U(); v = Math.abs(v); return v > 1 ? Math.max(0, 2 - v) : v; });
+    this.cre.push(c); return c;
+  }
+  grown(c) { return cl((this.t - c.born) / (({ snail: 2, dew: .25, pond: 3, cup: .5, drift: .8, deep: 2, }[c.kind] || .4) * YEAR * TPD), 0, 1); }
+  of(kind) { return this.cre.filter((c) => c.kind === kind); }
+
+  give(c) {   // the quiet effect
+    const I = cell(c.x, c.z), w = c.way * .5;
+    switch (c.gift) {
+      case 0: this.F[I] += .0009 * w; break;
+      case 1: this.TR[I] += .004 * w; break;
+      case 2: this.DW[I] = Math.min(1, this.DW[I] + .003 * w); break;
+      case 3: this.wx.aloft += .000004 * w; break;
+      case 4: for (const p of this.pools) if (Math.hypot(p.x - c.x, p.z - c.z) < .3) p.fill = Math.min(1, p.fill + .000003 * w); break;
+      case 5: for (const q of this.food) if (Math.abs(q.x - c.x) + Math.abs(q.z - c.z) < .12) q.am = Math.min(q.cap, q.am + .0004 * w); break;
+      case 6: this.RE[I] += .01 * w; break;
+      case 7: this.OLD[I] += (this.F[I] - this.OLD[I]) * .002 * w; break;
+    }
+  }
+  /* ---------- learning ----------
+     A snail is born knowing nothing. It feels eleven differences between its left and its right, and has a leaning toward or away from each.
+     It wavers as it moves. When a waver is followed by its need easing, the leaning grows; when nothing comes of it, it fades. Nobody tells it what matters. */
+  mind(from) { const w = []; for (let i = 0; i < 11; i++) w.push((from ? from.w[i] * .55 : 0) + .10 * this.N()); return { w, e: new Array(11).fill(0), avg: 0, eaten: 0, hungry: 0, last: 1, places: from ? from.places.slice(0, 2).map((p) => ({ ...p, v: p.v * .6 })) : [] }; }
+  smell(x, z, o) { o[0] = o[1] = o[2] = 0; for (const q of this.food) { const dx = q.x - x, dz = q.z - z, d = dx * dx + dz * dz; if (d < .075 && q.am > .02) o[q.k] += q.am * Math.exp(-d / .013); } }
+  feel(c, h) {
+    const ax = c.x + Math.cos(c.an + .7) * h, az = c.z + Math.sin(c.an + .7) * h, bx = c.x + Math.cos(c.an - .7) * h, bz = c.z + Math.sin(c.an - .7) * h, A = cell(ax, az), B = cell(bx, bz), L = this.sl, R = this.sr, f = this.sf, df = (a, b, k) => (a - b) / (a + b + k);
+    this.smell(ax, az, L); this.smell(bx, bz, R); for (let k = 0; k < 3; k++) f[k] = df(L[k], R[k], .004);
+    f[3] = df(this.TR[A], this.TR[B], .02); f[4] = df(this.F[A], this.F[B], .03); f[5] = df(this.DW[A], this.DW[B], .05); f[6] = cl((this.heat(ax, az) - this.heat(bx, bz)) * 8, -1, 1);
+    f[7] = 0; let nd = .09; for (const o of this.cre) if (o.kind === 'snail' && o !== c) { const dx = o.x - c.x, dz = o.z - c.z, d = dx * dx + dz * dz; if (d < nd) { nd = d; f[7] = Math.sin(Math.atan2(dz, dx) - c.an); } }
+    let b = null, bv = .08; for (const p of c.m.places) { const d = Math.hypot(p.x - c.x, p.z - c.z), v = p.v - d * .5; if (d > .05 && v > bv) { bv = v; b = p; } } c.aim = b; f[8] = b ? Math.sin(Math.atan2(b.z - c.z, b.x - c.x) - c.an) : 0; f[9] = f[8] && Math.cos(Math.atan2(b.z - c.z, b.x - c.x) - c.an) < 0 ? Math.sign(f[8]) : 0; f[10] = 1; return f;
+  }
+  snail(c, ghost) {
+    if (!c.m) c.m = this.mind(null); const m = c.m, sz = c.big * (.35 + .65 * this.grown(c)); c.acc += Math.pow(sz, -.65);
+    while (c.acc >= 1) {
+      c.acc -= 1; const I = cell(c.x, c.z), w = this.F[I], was = c.need; c.need = Math.min(1, c.need + .0016); let ate = 0;
+      for (const q of this.food) if (q.am > .02 && c.need > .03 && Math.hypot(c.x - q.x, c.z - q.z) < .035 + .022 * sz && this.inside(q.x, q.z, 1)) {
+        const en = Math.min(.026 * (.15 + 1.5 * c.af[q.k]), c.need); c.need -= en; ate += en; if (ghost) break; q.am -= en * .45 * sz; q.life = 1; for (let k = 0; k < 3; k++) c.af[k] = k === q.k ? c.af[k] + .010 * (1 - c.af[k]) : c.af[k] * .990; if (c.need < .12) { c.carry = 1; c.ck = q.k; }
+        let p = m.places.find((o) => Math.hypot(o.x - q.x, o.z - q.z) < .08); if (!p) { p = { x: q.x, z: q.z, v: 0 }; m.places.push(p); if (m.places.length > 7) { m.places.sort((a, b) => b.v - a.v); m.places.pop(); } } p.v = Math.min(1, p.v + en * 1.2);
+      }
+      for (const p of m.places) { p.v *= .99997; if (!ate && c.need > .3 && Math.hypot(p.x - c.x, p.z - c.z) < .04) p.v *= .97; }
+      /* how long from feeling the lack to easing it */
+      if (c.need > .35) m.hungry++; if (!ghost && ate && m.hungry > 0 && c.need < .35) { const d = m.hungry / TPD * Math.pow(sz, .65); this.wait = this.wait ? this.wait * .97 + d * .03 : d; if (!this.wait0 || this.meals < 12) { this.meals = (this.meals || 0) + 1; this.wait0 = this.wait; } m.took = m.took ? m.took * .8 + d * .2 : d; m.hungry = 0; m.eaten++; }
+      let ease = (1 - c.need); ease *= ease; const f = this.feel(c, .06), lost = cl(m.hungry / (TPD * 2.5), 0, 1), xi = this.N() * (.15 + .28 * ease); let go = 0; if (c.need > .25) for (let i = 0; i < 10; i++) go += m.w[i] * f[i]; go *= 1 - .85 * lost; /* the longer nothing comes of it, the less it trusts what it knows */ c.an += xi + cl(go, -1, 1) * .45;
+      if (this.learn !== 0 && !ghost) for (let i = 0; i < 11; i++) { if (ate > 0 && was > .25) m.w[i] = cl(m.w[i] + .7 * was * m.e[i], -2, 2); m.e[i] = ate > 0 || i === 10 ? 0 : c.need > .25 ? m.e[i] * .955 + xi * f[i] : 0; if (c.need > .6) m.w[i] *= .99998; }
+      const on = Math.min(this.TR[I] * 4, 1) * (c.need > .45 ? 1 : 0), sp = .0098 * Math.pow(sz, .80) / (1 + 26 * w * ease) * (1 + .35 * on); if (!this.inside(c.x, c.z, .894)) c.an += turn(Math.atan2(-c.z, -c.x) - c.an) * .25;
+      c.x += Math.cos(c.an) * sp; c.z += Math.sin(c.an) * sp; if (ghost) continue; const dm = Math.pow(sz, 1.1) * .25; this.P[I] += dm; this.TR[I] += .06 * dm * (c.need < .45 ? 1 : .35); this.RE[I] += .05 * dm;
+      if (c.carry && w > .16 && c.need < .4 && c.need > .16 && this.food.length < 22 * this.room && this.food.every((q) => Math.hypot(c.x - q.x, c.z - q.z) >= .085)) { this.food.push({ x: c.x, z: c.z, am: .25, cap: .45 * (.4 + .6 * sz), life: 1, k: c.ck, own: 1 }); c.carry = 0; }
+    }
+    c.an = turn(c.an);
+  }
+  /* ---------- kinds nobody planned ----------
+     When the world gets a little wider a new seed takes. What it is comes from chance, or from a kind already here that changed. Nobody picks it. */
+  invent() {
+    const live = this.sp.filter((s) => !s.gone), from = live.length > 1 && this.U() < .34 ? live[(this.U() * live.length) | 0] : null, n = ++this.spId, U = () => this.U();
+    const g = []; for (let i = 0; i < 16; i++) { let v = from ? from.g[i] + .20 * this.N() : U(); v = Math.abs(v); g.push(v > 1 ? Math.max(0, 2 - v) : v); }
+    const used = [0, 0, 0, 0]; for (const s of live) used[s.way]++; let way = 0, bw = 9; for (let i = 0; i < 4; i++) { const v = used[i] + 1.6 * U(); if (v < bw) { bw = v; way = i; } } if (from && U() < .6) way = from.way;
+    const seek = from && U() < .6 ? from.seek : (U() * 5) | 0, S = ['a', 'o', 'e', 'u', 'mi', 'tha', 'so', 'ne', 'lu', 'phe', 'ci', 'be', 'ny', 'oro', 'es', 'ila', 'vo', 'ma', 'ri', 'que'], Q = ['ll', 'ss', 'r', 'mm', 'l', 'nth', 'v', 'sh', 'ph', 'nd', 'r', 'n', 'lm', 'st'], Z = ['i', 'ae', 'ori', 'une', 'ia', 'esse', 'ami', 'oe', 'alu', 'irre', 'eni', 'ura', 'ossi'], P = (a) => a[(U() * a.length) | 0]; let name; do { name = P(S) + P(Q) + P(Z); name = name[0].toUpperCase() + name.slice(1); } while (name.length < 5 || this.sp.some((s) => s.name === name));
+    let hue = from ? from.hue + 26 * this.N() : 0; if (!from) { let bd = -1; for (let k = 0; k < 8; k++) { const h = U() * 360, d = Math.min(180, ...live.map((s) => { const q = Math.abs(s.hue - h) % 360; return Math.min(q, 360 - q); })); if (d > bd) { bd = d; hue = h; } } } hue = (hue + 720) % 360;
+    const size = Math.pow(U(), 1.2) * Math.max(.45, 1 - .035 * n), s = { k: 'x' + n, n, name, from: from ? from.name : '', g, way, seek, hue, hue2: (hue + 40 + 150 * U()) % 360, size, pace: .3 + U(), flock: U(), life: 1.2 + 9 * U() * (.4 + size), luck: 0, born: this.day, gone: 0, most: 0 };
+    let b = null, bv = -9; for (let k = 0; k < 24; k++) { const p = this.spot((x, z) => this.likes(s, x, z), 6, .9), v = p[2]; if (v > bv) { bv = v; b = p; } } this.sp.push(s); for (let i = 0; i < 2 + 2 * U(); i++) this.add(s.k, b[0] + .02 * this.N(), b[1] + .02 * this.N()); this.note(from ? `${name} came from the ${from.name.toLowerCase()}` : `The first ${name.toLowerCase()}`, 'new', b[0], b[1]); this.ev[this.ev.length - 1].h = hue; return s;
+  }
+  /* how well a spot suits a kind */
+  likes(s, x, z) { if (!this.inside(x, z, .93)) return -1; const u = this.heat(x, z); switch (s.seek) { case 0: return cl((u - .45) * 2.2, 0, 1); case 1: return this.DW[cell(x, z)]; case 2: return cl(this.cov(cell(x, z)) * 1.4, 0, 1); case 3: return this.inside(x, z, .70) ? .05 : .9; default: return cl(1 - Math.abs(u - .5) * 4, 0, 1); } }
+  other(c) {
+    let s = c.sp; if (!s || s.k !== c.kind) { s = this.sp.find((q) => q.k === c.kind); Object.defineProperty(c, 'sp', { value: s, enumerable: false, configurable: true }); } if (s.way === 0) return;
+    const sp = (s.way === 2 ? .0026 : .0019) * s.pace, h = .05, l = this.likes(s, c.x + Math.cos(c.an + .7) * h, c.z + Math.sin(c.an + .7) * h), q = this.likes(s, c.x + Math.cos(c.an - .7) * h, c.z + Math.sin(c.an - .7) * h), here = this.likes(s, c.x, c.z); if (c.hold > 0) { c.hold--; return; } if (s.way !== 2 && here > .5 && this.U() < .03) c.hold = 10 + (this.U() * 60) | 0;
+    let f = 0; if (s.flock > .45) { let nd = .12; for (const o of this.cre) if (o !== c && o.kind === c.kind) { const d = Math.hypot(o.x - c.x, o.z - c.z); if (d < nd && d > .03) { nd = d; f = Math.sin(Math.atan2(o.z - c.z, o.x - c.x) - c.an); } } }
+    c.an = turn(c.an + this.N() * .22 + .55 * (l - q) + .10 * f * s.flock); if (!this.inside(c.x, c.z, .92)) c.an += turn(Math.atan2(-c.z, -c.x) - c.an) * .3; c.x += Math.cos(c.an) * sp * (1.3 - here); c.z += Math.sin(c.an) * sp * (1.3 - here);
+  }
+  kinds() {   // once a day: how each unplanned kind is doing, and whether there is room for another
+    const live = this.sp.filter((s) => !s.gone);
+    for (const s of live) {
+      const all = this.of(s.k), n = all.length; s.most = Math.max(s.most, n); if (!n) { s.gone = this.day + 1; this.note(`The last ${s.name.toLowerCase()} died`, 'lost'); this.ev[this.ev.length - 1].h = s.hue; continue; }
+      s.luck = cl(s.luck * .9995 + .010 * this.N(), -1.6, .7); let fit = 0; for (let k = 0; k < 10; k++) { const p = this.spot(() => 0, 1, .9); fit += this.likes(s, p[0], p[1]) / 10; } s.fit = s.fit == null ? fit : s.fit * .98 + fit * .02;
+      const cap = (2 + 26 * Math.pow(1 - s.size, 1.5)) * Math.pow(this.room, .7) * cl(s.fit * 2.6, 0, 1) * Math.exp(s.luck); if (n < cap && this.U() < .012 + .010 * n * (1 - s.size * .6)) { const m = all[(this.U() * n) | 0], p = this.spot((x, z) => this.likes(s, x, z) - Math.hypot(x - m.x, z - m.z) * (s.way === 0 ? 1.2 : 3) - (all.some((o) => Math.hypot(o.x - x, o.z - z) < .022) ? .5 : 0), 14, .92); this.add(s.k, p[0], p[1]); }
+    }
+    if (this.g > this.next && live.length < 14 && this.U() < .02) { this.invent(); this.next = Math.max(this.next + (this.g < 1 ? .085 : .035), this.g - .03); }
+  }
+  /* is what they learned worth anything? now and then the same lack is tried from the same spot twice, once with a grown snail's mind and once with a newborn's */
+  weigh() {
+    const g = this.of('snail').filter((c) => c.m && this.grown(c) === 1); if (!g.length) return; const c = g[(this.U() * g.length) | 0], [x, z] = this.spot(() => 0, 1, .8), an = this.U() * 6.28, s = this.skill, k = 1 / Math.min(60, ++s.n);
+    [c.m, this.mind(null)].forEach((m, j) => { const p = { ...c, x, z, an, need: .6, acc: 0, af: c.af.slice(), carry: 0, m: { ...m, hungry: 0, places: m.places.map((q) => ({ ...q })) } }; let t = 0; while (t < 20 * TPD) { const b = p.need; this.snail(p, 1); t++; if (p.need < b) break; } s[j ? 'raw' : 'knows'] += (t / TPD - s[j ? 'raw' : 'knows']) * k; });
+  }
+  dew(c) {   // very small; they go where water beads on the fuzz
+    if (c.hold > 0) { c.hold--; const I = cell(c.x, c.z); this.DW[I] = Math.max(0, this.DW[I] - .002); c.need = Math.max(0, c.need - .02); return; }
+    c.need = Math.min(1, c.need + .003); const h = .06, L = this.DW[cell(c.x + Math.cos(c.an + .7) * h, c.z + Math.sin(c.an + .7) * h)], R = this.DW[cell(c.x + Math.cos(c.an - .7) * h, c.z + Math.sin(c.an - .7) * h)];
+    c.an = turn(c.an + this.N() * .35 + .5 * (L - R) / (L + R + .05)); if (!this.inside(c.x, c.z, .93)) c.an += turn(Math.atan2(-c.z, -c.x) - c.an) * .3; const sp = .0022 * (.6 + c.need); c.x += Math.cos(c.an) * sp; c.z += Math.sin(c.an) * sp; if (c.need > .3 && this.DW[cell(c.x, c.z)] > .3 && this.U() < .05) c.hold = 12 + (this.U() * 30) | 0;
+  }
+  tick() {
+    const T = this.t;
+    for (const c of this.cre) {
+      if (c.kind === 'snail') this.snail(c);
+      else if ((T + c.id) % 3 === 0) {
+        if (c.kind === 'dew') this.dew(c);
+        else if (c.kind === 'pond') { const p = this.pools[0]; if (p) { c.an = turn(c.an + this.N() * .2); const r = Math.sqrt(p.area / 3.14) * .75 * Math.sqrt(p.fill + .05), nx = c.x + Math.cos(c.an) * .0018, nz = c.z + Math.sin(c.an) * .0018; if (Math.hypot(nx - p.x, nz - p.z) < r) { c.x = nx; c.z = nz; } else { c.an += turn(Math.atan2(p.z - c.z, p.x - c.x) - c.an) * .4; c.x += (p.x - c.x) * .01; c.z += (p.z - c.z) * .01; } } }
+        else if (c.kind === 'drift') { if (Math.hypot(c.tx - c.x, c.tz - c.z) < .05 || this.U() < .001) [c.tx, c.tz] = this.spot(() => this.U(), 1, 1.0); const a = Math.atan2(c.tz - c.z, c.tx - c.x); c.an = turn(c.an + turn(a - c.an) * .02); c.x += Math.cos(c.an) * .0024; c.z += Math.sin(c.an) * .0024; }
+        else if (c.kind[0] === 'x') this.other(c);
+        this.give(c);
+      }
+    }
+    for (const v of this.vel.all) if (v.on) this.drift(v);
+    for (let k = 0; k < this.food.length; k++) { const q = this.food[k]; q.am += (q.cap - q.am) * .0003; if (q.own) { q.life -= .00006; if (q.life <= 0) { this.food[k] = this.food[this.food.length - 1]; this.food.pop(); k--; } } }
+    this.t++; if (this.t % TPD === 0) { this.dawn(); if (this.day % 6 === 0) this.weigh(); } if (this.t % 400 === 0) this.settle();
+  }
+  blur(a, sg) { const r = Math.ceil(sg * 3), k = [], Q = this.Q; let t = 0; for (let i = -r; i <= r; i++) t += k[i + r] = Math.exp(-i * i / (2 * sg * sg)); for (let p = 0; p < 2; p++) { for (let y = 0; y < GN; y++) for (let x = 0; x < GN; x++) { let v = 0; for (let i = -r; i <= r; i++) { const q = x + i; if (q >= 0 && q < GN) v += a[y * GN + q] * k[i + r]; } Q[x * GN + y] = v / t; } a.set(Q); } }
+  settle() {   // every 400 ticks the ground answers where it was lived on
+    const { F, P, TR, RE, OLD } = this; this.blur(P, 2); let tot = 0; const fade = .9945 - .0065 * cl((this.g - G0) / .58, 0, 1);
+    for (let i = 0; i < GN * GN; i++) { let f = F[i]; f += .021 * P[i] * (1 - f / 1.3); F[i] = f * fade; tot += F[i]; OLD[i] += (F[i] - OLD[i]) * .035; }
+    P.fill(0); this.blur(TR, .4); for (let i = 0; i < GN * GN; i++) { TR[i] *= .93; RE[i] *= .90; }
+    /* quick while it is young; after that it never stops, only slows: twice as wide takes most of a year out here */
+    this.g += .0000064 * tot * Math.max(0, 1 - this.g / 1.03) / this.g + .00040 * ss(.7, 1, this.g) * Math.min(1, tot / 900) / Math.pow(Math.max(1, this.g), 4); this.slow += .0022 / Math.max(1, this.g); this.widen(); this.shelters(); this.reckon(); if (this.t % 1200 === 0) this.water();
+  }
+  widen() {
+    while (1.16 * this.g > HALF) {
+      const n0 = GN, sp = SPAN, more = n0 < MAXN, n1 = more ? n0 + 16 : n0, sp1 = more ? sp * n1 / n0 : sp * 1.06;
+      for (const k of ['F', 'P', 'TR', 'RE', 'OLD', 'DW']) { const a = this[k], b = new Float32Array(n1 * n1); if (more) for (let y = 0; y < n0; y++) b.set(a.subarray(y * n0, y * n0 + n0), (y + 8) * n1 + 8); else for (let y = 0; y < n1; y++) for (let x = 0; x < n1; x++) { const u = ((x + .5) / n1 - .5) * 1.06 * n0 + n0 / 2 - .5, v = ((y + .5) / n1 - .5) * 1.06 * n0 + n0 / 2 - .5, i = Math.floor(u), j = Math.floor(v), p = u - i, q = v - j; if (i < 0 || j < 0 || i >= n0 - 1 || j >= n0 - 1) continue; const c = j * n0 + i; b[y * n1 + x] = (a[c] * (1 - p) + a[c + 1] * p) * (1 - q) + (a[c + n0] * (1 - p) + a[c + n0 + 1] * p) * q; } this[k] = b; }
+      this.Q = new Float32Array(n1 * n1); setMap(n1, sp1); this.n = n1; this.span = sp1;
+    }
+  }
+  /* how much life the world has room for, against the day it was first full grown */
+  get room() { return Math.pow(Math.max(1, this.g), 1.5); }
+  shelters() {
+    const S = new Float32Array(this.F); this.blur(S, 1.5); const pk = [];
+    for (let y = 8; y < GN - 8; y++) for (let x = 8; x < GN - 8; x++) { const v = S[y * GN + x]; if (v < .12) continue; let top = true; for (let a = -8; a <= 8 && top; a++) for (let b = -8; b <= 8; b++) if (S[(y + a) * GN + x + b] > v) { top = false; break; } if (top) pk.push([(x + .5) / GN * SPAN - HALF, (y + .5) / GN * SPAN - HALF, v]); }
+    pk.sort((a, b) => b[2] - a[2]); const used = new Set();
+    for (const h of this.homes) { let b = null, bd = .13; for (const p of pk) if (!used.has(p)) { const d = Math.hypot(p[0] - h.wx, p[1] - h.wz); if (d < bd) { bd = d; b = p; } } let aim = 0; if (b) { used.add(b); h.wx += (b[0] - h.wx) * .12; h.wz += (b[1] - h.wz) * .12; aim = ss(.13, .46, b[2]); } const was = h.g; h.g += (aim - h.g) * .08; h.v = h.v * .9 + (h.g - was) * .1; h.top = Math.max(h.top, h.g); h.x = h.wx * .9; h.z = h.wz * .9; if (!h.said && h.g > .12) { h.said = 1; h.up = this.day; h.o = ++this.rose; if (this.once.shelter) this.note('Another shelter rose', 'rose', h.wx, h.wz); else this.first('shelter', 'The first shelter rose', h.wx, h.wz); } if (!h.low && h.top > .3 && h.g < h.top - .25) { h.low = this.day; this.note('A shelter began to sink', 'sank', h.wx, h.wz); } if (h.low && h.g > h.top - .08) h.low = 0; h.top = Math.max(h.g, h.top - .0006); }
+    this.homes = this.homes.filter((h) => !(h.g < .015 && h.age++ > 40));
+    for (const p of pk) if (!used.has(p) && this.homes.length < Math.min(24, Math.round(8 * this.room)) && this.homes.every((h) => Math.hypot(h.wx - p[0], h.wz - p[1]) > .19)) { const n = ++this.homeId; this.homes.push({ n, k: n % 5, wx: p[0], wz: p[1], x: p[0] * .9, z: p[1] * .9, g: 0, v: 0, top: 0, age: 0, up: this.day, low: 0, said: 0 }); }
+    this.homes.sort((a, b) => b.g - a.g);
+  }
+  water() {   // where would rain stay?
+    const n = Math.min(150, Math.round(72 * SPAN / 2.4)), b = makeBody(this.g, this.slow, this.homes), P = hollows(floorMap(b, n, .012), n, 5, .006).sort((a, c) => c.vol - a.vol).slice(0, Math.min(10, Math.round(4 * this.room))), old = this.pools;
+    this.pools = P.map((p) => { const x = p.x / .9, z = p.z / .9; let m = null; for (const o of old) if (!o.took && Math.hypot(o.x - x, o.z - z) < .34) { m = o; o.took = 1; break; } return { x, z, area: p.n * (SPAN / n) ** 2, deep: p.vol / p.n, fill: m ? m.fill : 0, born: m ? m.born : 0, dir: 0 }; }); if (this.pools.length > 1) this.pools.sort((a, c) => (c.born ? 1 : 0) - (a.born ? 1 : 0) || c.area - a.area);
+  }
+  cov(i) { return this.F[i] * 2; }
+  reckon() {
+    let n = 0, a = 0, b = 0, dw = 0, wm = -9, wx = 0, wz = 0, cm = -9, cx = 0, cz = 0;
+    for (let y = 0; y < GN; y += 2) for (let x = 0; x < GN; x += 2) {
+      const X = (x + .5) / GN * SPAN - HALF, Z = (y + .5) / GN * SPAN - HALF; if (!this.inside(X, Z, 1.08)) continue; const i = y * GN + x, u = this.heat(X, Z), c = Math.abs(this.F[i] - this.OLD[i]) * 6; n++; const lived = this.cov(i) > .25, mv = u + c > .74;
+      if (lived) a++; else if (mv) b++; dw += this.DW[i] > .35; const edge = this.inside(X, Z, .86) ? 0 : .5, cv = this.cov(i), hw = u - cv * .5 - edge - .25 * Math.hypot(X - this.warm.x, Z - this.warm.z), cw = 1 - u - cv * .5 - edge - .25 * Math.hypot(X - this.cool.x, Z - this.cool.z); if (hw > wm) { wm = hw; wx = X; wz = Z; } if (cw > cm) { cm = cw; cx = X; cz = Z; }
+    }
+    this.ground = { lived: Math.round(a / n * 100), moving: Math.round(b / n * 100), still: 100 - Math.round(a / n * 100) - Math.round(b / n * 100), dew: Math.round(dw / n * 100) };
+    const mv = (o, x, z, m) => { if (m > -9) { o.x += (x - o.x) * .12; o.z += (z - o.z) * .12; } o.u = this.heat(o.x, o.z); }; mv(this.warm, wx, wz, wm); mv(this.cool, cx, cz, cm);
+  }
+  climate() { const u = Math.min(1, (this.vel.gen - 1) / LINE); return { mist: Math.pow(1 - u, 1.4) + .17, dew: .12 + .75 * Math.min(1, u * 1.6), dry: .10 + .50 * cl((u - .25) / .6, 0, 1), hunt: .05 + .5 * cl((u - .45) / .4, 0, 1) }; }
+  dawn() {
+    const w = this.wx, cm = this.climate(), day = this.day;
+    w.aloft += .012 * (.35 + .65 * cm.mist) * (.4 + this.ground.moving / 50); if (w.left > 0) { w.left--; w.aloft -= .055 * w.rain; if (w.left === 0 || w.aloft < .08) { w.left = 0; w.rain = 0; } } else if (w.aloft > .4 && this.U() < (w.aloft - .38) * .25) { w.left = 3 + (this.U() * 16) | 0; w.rain = .4 + .6 * this.U(); this.first('rain', 'It rained for the first time'); }
+    w.aloft = cl(w.aloft, 0, 1); w.hist.push(w.aloft); if (w.hist.length > 24) w.hist.shift();
+    for (const p of this.pools) { const f = p.fill; const kept = cl(this.cov(cell(p.x, p.z)) * 1.3, 0, 1); /* ground that is lived on holds its water longer */ p.fill = cl(p.fill + w.rain * .045 - (.0035 + .002 * (1 - cm.mist)) * (1 - .6 * kept), 0, 1); p.dir = p.dir * .8 + (p.fill - f) * .2; if (!p.born && p.fill > .45) { p.born = day; this.first('pool', 'Water stayed in a hollow', p.x, p.z); } if (p.born && p.fill < .01) { p.born = 0; if (p === this.pools[0]) this.note('The pool dried up', 'dry', p.x, p.z); } }
+    for (let i = 0; i < GN * GN; i += 1) { if (((i ^ day) & 3) !== 0) continue; const X = (i % GN + .5) / GN * SPAN - HALF, Z = (((i / GN) | 0) + .5) / GN * SPAN - HALF; if (!this.inside(X, Z, 1.1)) { this.DW[i] = 0; continue; } const u = this.heat(X, Z), aim = cl((.60 - u) * 2.6, 0, 1) * (.45 + .4 * w.aloft + .3 * w.rain) * (1 - .6 * cl(this.cov(i), 0, 1)); this.DW[i] += (aim - this.DW[i]) * .12; }
+    /* the old go, the young come, only as many as the world can hold */
+    const k = cl((this.g - G0) / .58, 0, 1) * this.room, left = []; for (const c of this.cre) { if (this.t - c.born < c.life) { left.push(c); continue; } if (c.kind === 'snail') this.give(c); } this.cre = left;
+    const room = { snail: 1 + Math.round(9 * k), dew: this.g > .6 ? Math.round(150 * k * cl(this.ground.dew / 30, 0, 1)) : 0, cup: this.g > .5 ? Math.round(13 * k) : 0, drift: this.g > .56 ? Math.round(6.4 * k) : 0, deep: this.g > .93 ? 1 : 0, pond: this.pools[0] && this.pools[0].born && day - this.pools[0].born > 60 ? 3 + Math.round(20 * this.pools[0].area) : 0 }, cnt = {}; for (const c of this.cre) cnt[c.kind] = (cnt[c.kind] || 0) + 1;
+    const near = (kind, x, z, d) => this.cre.some((c) => c.kind === kind && Math.hypot(c.x - x, c.z - z) < d);
+    if ((cnt.snail || 0) < room.snail && this.U() < (cnt.snail ? .02 : .1)) { const s = this.of('snail').filter((c) => c.need < .5 && this.grown(c) > .8), m = s[(this.U() * s.length) | 0]; if (m) { const y = this.add('snail', m.x, m.z); y.m = this.mind(m.m); y.par = m.id; y.lk = m.lk.map((v) => { v = Math.abs(v + .26 * this.N()); return v > 1 ? Math.max(0, 2 - v) : v; }); } else if (!cnt.snail) this.add('snail', 0, 0); }
+    if ((cnt.dew || 0) < room.dew && this.U() < .30) { const p = this.spot((x, z) => this.DW[cell(x, z)] + .9 * this.U(), 9, .95); for (let i = 0; i < 1 + this.U() * 3; i++) this.add('dew', p[0] + this.N() * .02, p[1] + this.N() * .02); this.first('dewsnail', 'Dew snails came', p[0], p[1]); }
+    if ((cnt.cup || 0) < room.cup && this.U() < .05) { const p = this.spot((x, z) => near('cup', x, z, .06) ? -1 : this.heat(x, z) - this.cov(cell(x, z)) * .3 + .1 * this.U(), 30, .9); this.add('cup', p[0], p[1]); this.first('cup', 'The first mist cup opened', p[0], p[1]); }
+    if ((cnt.drift || 0) < room.drift && this.U() < .03) { const p = this.spot(() => this.U(), 1, .9); this.add('drift', p[0], p[1]); this.first('drift', 'The first drifter', p[0], p[1]); }
+    if ((cnt.pond || 0) < room.pond && this.U() < .02) { const p = this.pools[0]; this.add('pond', p.x, p.z); this.first('pond', 'A pond snail was found in the pool', p.x, p.z); }
+    if (!cnt.deep && room.deep && this.U() < .01) { this.add('deep', -.22, .1); this.first('deep', 'Something is living underneath', -.22, .1); }
+    /* new ground brings new things to feed on */
+    if (this.g > 1 && this.U() < .05 && this.food.filter((q) => !q.own).length < 15 * this.room) { const p = this.spot((x, z) => (this.inside(x, z, .72) ? 0 : 1) + (this.food.some((q) => Math.hypot(q.x - x, q.z - z) < .17) ? -2 : 0) + .3 * this.U(), 12, .95); if (this.food.every((q) => Math.hypot(q.x - p[0], q.z - p[1]) >= .15)) this.food.push({ x: p[0], z: p[1], am: .2, cap: 1, life: 1, k: (this.U() * 3) | 0, own: 0 }); }
+    this.kinds(); this.season(cm); this.sprout(); this.arrive(); for (const p of this.pits) { p.fill = cl(p.fill + p.d * (w.rain * .10 + this.DW[cell(p.x, p.z)] * .02 + .10 * Math.max(0, p.d - .45)) - .006, 0, p.d); p.d -= .0010; } /* a deep one fills from below */ this.pits = this.pits.filter((p) => p.d > .05);
+  }
+
+  /* ---------- vellumi: nothing here says "become a snail" ---------- */
+  newVel(m) {
+    const g = m ? m.g.slice() : FIRST.map((v) => cl(v + .03 * this.N(), 0, 1)); if (m) for (let k = 0; k < 8; k++) if (this.U() < .35) g[k] = cl(g[k] + .035 * this.N(), 0, 1);
+    let x, z; if (m && m.on) { x = m.x; z = m.z; } else { const a = this.U() * 6.28, d = Math.sqrt(this.U()) * this.g * .7; x = .86 * d * Math.cos(a); z = .66 * d * Math.sin(a); }
+    return { id: this.id++, g, mem: m ? m.mem : 0, w: .4, e: .45, spell: 0, found: 0, on: 1, land: m ? m.land : 0, x: x + this.N() * .03, z: z + this.N() * .03, an: this.U() * 6.28, tx: x, tz: z, seed: this.U() * 50, h: .16 + .22 * this.U(), gd: 0 };
+  }
+  drift(v) {
+    const sp = v.land ? .0011 : .0020; if (Math.hypot(v.tx - v.x, v.tz - v.z) < .03 || this.U() < .0015) { const p = this.spot(v.land ? (x, z) => this.DW[cell(x, z)] + .4 * this.U() : (x, z) => this.heat(x, z) + .5 * this.U(), 4, v.land ? .9 : 1.0); v.tx = p[0]; v.tz = p[1]; }
+    v.an = turn(v.an + turn(Math.atan2(v.tz - v.z, v.tx - v.x) - v.an) * .04 + this.N() * .03); v.x += Math.cos(v.an) * sp; v.z += Math.sin(v.an) * sp;
+  }
+  season(cm) {
+    const V = this.vel; if (V.gone) return; let al = 0, gr = 0;
+    for (const x of V.all) {
+      if (!x.on) continue; const g = x.g, upc = g[0] * (1 - .80 * g[3]) * (1 - .35 * g[6]) * (1 - .10 * g[2]), ft = .34 + .66 * g[2], cap = .45 + .9 * g[3] + .25 * g[6], find = cl(.26 + .44 * g[4] + .42 * x.mem, 0, 1), { mist, dew, dry, hunt } = cm;
+      if (x.spell > 0) x.spell--; else if (this.U() < .05 + .10 * dry) x.spell = 1 + ((this.U() * 11 * dry) | 0); const sun = x.spell > 0 ? 1 : 0;
+      const vu = mist * (sun ? .25 : 1) * (.120 * (.25 + g[1]) * (x.w < .5 ? 1.4 : .7) + .056 * (.3 + .8 * g[1]) * (x.e < .5 ? 1.4 : .7)) * upc, vd = (dew * (sun ? .30 : 1) * .200 * (.30 + .8 * g[1]) * (x.w < .5 ? 1.4 : .7) + .120 * (x.e < .5 ? 1.4 : .7)) * ft * find, land = vd + .011 * g[0] * g[0] > vu ? 1 : 0, up = land ? 0 : upc; x.land = land; x.gd += land;
+      const hit = this.U() < find ? 1 : 0; x.w += mist * (sun ? .25 : 1) * .120 * (.25 + g[1]) * up + dew * (sun ? .30 : 1) * .200 * (.30 + .8 * g[1]) * ft * land * hit; x.w -= (.016 + .022 * g[6] + .050 * g[1]) * (1 - .80 * g[3]) * (1 + 2.2 * sun); if (x.w > cap) x.w = cap;
+      x.e += mist * .056 * (.3 + .8 * g[1]) * up + .150 * ft * land * (this.U() < find ? 1 : 0) * .8 + .040 * g[5] * (x.w > .12 ? 1 : 0) * (sun ? 1.5 : 1); x.found += hit * land;
+      x.e -= .010 + .012 * g[6] + .010 * g[1] * g[1] + .013 * g[3] * g[3] + .010 * g[4] * g[4] + .014 * g[5] * g[5] + .009 * g[2] * g[2] + .013 * g[0] * g[0] * (land ? .15 : 1) + .007 * g[7] * g[7]; if (x.e > 1.2) x.e = 1.2;
+      if (this.U() < hunt * .012 * (1 - .75 * g[7]) * (1 - .55 * g[3]) * (.6 + .6 * g[6]) || x.w <= 0 || x.e <= 0) { x.on = 0; continue; } al++; gr += land;
+    }
+    V.alive = al; V.ground = al ? gr / al : 0; V.day++;
+    if (!al) { V.gone = this.day; this.note('The last vellumi died', 'gone'); return; }
+    if (V.day >= SEASON) {
+      let tot = 0; for (const x of V.all) { x.fit = x.on ? .15 + x.e * (.6 + .7 * x.g[6]) : 0; tot += x.fit; x.mem = cl(x.mem * .80 + .20 * cl(x.found / 45, 0, 1), 0, 1); }
+      if (V.ground > .5 && !V.came) { V.came = V.gen; this.note('Vellumi came down to the ground', 'landed'); } const nx = []; for (let i = 0; i < VN; i++) { let r = this.U() * tot, j = 0; while (j < VN - 1 && (r -= V.all[j].fit) > 0) j++; nx.push(this.newVel(V.all[j])); }
+      V.all = nx; V.gen++; V.day = 0; V.alive = VN; V.mem = nx.reduce((a, v) => a + v.mem, 0) / VN; V.mean = FIRST.map((_, k) => nx.reduce((a, v) => a + v.g[k], 0) / VN);
+    }
+  }
+  /* ---------- plants. every world grows its own, and nothing says which are safe ---------- */
+  sprout() {
+    const n = this.flora.length; if (n < 7 && this.g > .50 + .075 * n && this.U() < .04) {
+      const twin = n > 1 && this.U() < .45 ? this.flora[(this.U() * n) | 0] : null, U = () => this.U(), f = twin ? twin.f.map((v, i) => cl(v + (i > 0 && i < 4 || i === 6 ? (U() < .5 ? -1 : 1) * (.08 + .10 * U()) : 0), 0, 1)) : [.05 + .2 * U(), U(), U(), U(), .3 + .3 * U(), 0, .15 + .5 * U(), .3 * U()], bad = twin ? (twin.bad ? 0 : .5 + .5 * U()) : U() < .42 ? .35 + .65 * U() : 0;
+      const S = ['bri', 'sol', 'ame', 'vel', 'cor', 'nim', 'thi', 'lua', 'oss', 'fen', 'dul', 'mar'], Z = ['berry', 'bell', 'thorn', 'cap', 'leaf', 'pod', 'moss', 'fruit'], name = S[(U() * S.length) | 0] + Z[(U() * Z.length) | 0], F = { k: n, name, f, bad, wait: 3 + 9 * U(), feed: bad ? .5 * U() : U() < .75 ? .5 + .5 * U() : 0, juice: U() < .4 ? 1 : 0, twin: twin ? twin.k : -1, warm: U(), g: [U(), U(), U(), U(), U(), U()], born: this.day };
+      this.flora.push(F); for (let i = 0; i < 4; i++) this.seedling(F); const p = this.plants[this.plants.length - 1]; this.note('Something new took root', 'plant', p.x, p.z);
+    }
+    for (const p of this.plants) { p.am = Math.min(1, p.am + .006 + .012 * (this.wx.rain > 0)); p.age++; } if (this.day % 30 === 0) this.plants = this.plants.filter((p) => p.age < p.life && this.inside(p.x, p.z, .97)); for (const F of this.flora) if (this.U() < .012 && this.plants.filter((p) => p.k === F.k).length < 7 * Math.pow(this.room, .8)) this.seedling(F);
+  }
+  seedling(F) { const p = this.spot((x, z) => -Math.abs(this.heat(x, z) - F.warm) - (this.plants.some((q) => Math.hypot(q.x - x, q.z - z) < .06) ? 1 : 0) - .3 * this.cov(cell(x, z)) + .25 * this.U(), 14, .88); this.plants.push({ k: F.k, x: p[0], z: p[1], am: .3, age: 0, life: (3 + 9 * this.U()) * YEAR, s: this.U() * 50 }); }
+  /* ---------- the ones who come ---------- */
+  dig(who, x, z, k) { let p = this.pits.find((q) => Math.hypot(q.x - x, q.z - z) < .05); if (!p) { if (this.pits.length >= 14) return; p = { x, z, d: 0, fill: 0, by: who.id, t: this.t }; this.pits.push(p); } p.d = Math.min(1, p.d + k); const c = who.at && who.at.c; who.trace = who.trace.filter((q) => q.met !== 2 || this.t - q.t < 200); let r = who.trace.find((q) => Math.hypot(q.x - x, q.z - z) < .05); if (!r) { who.trace.push({ x, z, t: this.t, met: 0, c0: who.plan && who.plan.t ? who.plan.t.c.id : c ? c.id : 0 }); if (who.trace.length > 40) who.trace.shift(); } else if (r.met === 2) { r.met = 0; r.t = this.t; } }
+  lost1(q) { this.note(`${q.name} died`, 'left', q.x, q.z); if (this.folk.every((o) => o.dead) && this.second) this.note('The last Thalimax is gone', 'last', q.x, q.z); this.after = this.t; for (const o of this.folk) if (o !== q && o.bond[q.id]) { o.need[4] = Math.min(1, o.need[4] + .5 * o.bond[q.id]); } }
+  arrive() {   // it begins at the water, once there is water that stays
+    const p = this.pools.filter((q) => q.born && q.fill > .5 && this.day - q.born > 1.5 * YEAR)[0];
+    if (!this.came && p && this.U() < .02) { const x = p.x + .10, z = p.z + .02; this.came = this.day; this.folk.push(new Inhabitant(this, x, z, 'A')); this.note('Stellari came', 'came', x, z); }
+    /* the other form of its kind begins alone, on the far side, once there is six times the ground */
+    if (this.came && !this.second && this.g >= 1.029) { const a = this.folk[0], P = [...this.pools.filter((q) => q.born && q.fill > .3)].map((q) => [q.x + .10, q.z, dist(q, a)]).sort((q, o) => o[2] - q[2])[0]; this.ready = this.ready || this.day; if (P && P[2] > (this.day - this.ready < 2 * YEAR ? .85 : .6) && this.U() < .2) { this.second = this.day; for (let k = 0; k < 40 && !this.inside(P[0], P[1], .86); k++) { P[0] *= .97; P[1] *= .97; } this.folk.push(new Inhabitant(this, P[0], P[1], 'B')); this.note('Limacella came', 'came2', P[0], P[1]); } }
+    this.family(); for (let i = this.folk.length - 1; i >= 2; i--) if (this.folk[i].dead && this.t - this.folk[i].dead > YEAR * TPD) this.folk.splice(i, 1);
+  }
+  part() { const g = this.glow; if (g) { if (g.on && this.t - g.t > 8) g.on = 0; g.s += ((g.on ? 1 : 0) - g.s) * .12; if (!g.on && g.s < .02) this.glow = null; } if (this.sub === 0 && (this.t & 3) === 0) for (const q of this.folk) if (!q.dead && !q.sleep) { this.baseN++; for (const c of this.around(q)) this.base[c] = (this.base[c] || 0) + 1; } for (const q of this.folk) q.part(this); if (++this.sub >= PART) { this.sub = 0; this.tick(); } }
+  run(n) { for (let i = 0; i < n; i++) { if (this.folk.length) for (let k = 0; k < PART; k++) this.part(); else this.tick(); } }
+  save() { const o = {}; for (const k of Object.keys(this)) { if (k === 'Q') continue; const v = this[k]; o[k] = v instanceof Float32Array ? { f32: Array.from(v, (q) => +q.toFixed(5)) } : v; } return JSON.stringify(o); }
+  static load(s) { const o = JSON.parse(s), w = Object.create(World.prototype); for (const k of Object.keys(o)) w[k] = o[k] && o[k].f32 ? Float32Array.from(o[k].f32) : o[k]; w.folk = (w.folk || []).map((q) => { const n = Object.assign(Object.create(Inhabitant.prototype), q); n.plan = null; n.at = null; n.v = n.v || { say: {}, ear: {}, last: -9 }; n.now = n.now || []; n.words = n.words || []; n.from = n.from || []; n.gen = n.gen || 1; n.mix = n.mix ?? (n.form === 'B' ? 1 : 0); n.name = n.name || (n.form === 'B' ? 'Limacella' : 'Stellari'); if (typeof n.v === 'number') n.v = { say: {}, ear: {}, last: -9 }; return n; }); for (const [k, v] of [['words', {}], ['log', []], ['base', {}], ['yours', {}], ['met', {}], ['pairs', {}]]) w[k] = w[k] || v; w.baseN = w.baseN || 0; w.second = w.second || 0; w.pits = w.pits || []; w.sub = w.sub || 0; w.after = w.after || 0; w.taste = w.taste || [1, .6, .15]; w.flora = w.flora || []; w.plants = w.plants || []; setMap(w.n, w.span); w.Q = new Float32Array(GN * GN); return w; }
+}
+Object.assign(World.prototype, Voices);
+
+/* keeps the world alive away from the page */
+const LIVE_ = typeof LIVE === 'undefined' ? { watched: () => true } : LIVE; let W = null, rate = 0, acc = 0, last = 0, H = .024, skinAt = -1e9, skinT = 0, fieldAt = -1, statAt = 0, skip = 0, spN = 0, ask = 0;
+const KIND = { snail: 0, dew: 1, pond: 2, cup: 3, drift: 4, deep: 5 };
+function sendSkin() { const s = skin(W, H); skinAt = W.t; skinT = performance.now(); const m = { k: 'skin', n: s.n, span: s.span, pos: s.pos, nor: s.nor, lit: s.lit, idx: s.idx, floor: s.floor, top: s.top, low: s.low, ceil: s.ceil, wet: s.wet, gs: s.gs, slow: W.slow }; postMessage(m, [s.pos.buffer, s.nor.buffer, s.lit.buffer, s.idx.buffer, s.floor.buffer, s.top.buffer, s.low.buffer, s.ceil.buffer]); }
+function sendField() { fieldAt = W.t; const n = GN * GN, a = new Uint8Array(n * 4), v = []; for (let i = 0; i < n; i += 7) if (W.RE[i] > 0) v.push(W.RE[i]); v.sort((p, q) => p - q); const re = (v[Math.floor(v.length * .96)] || 0) + 1e-5; const hs = W.homes.filter((h) => h.g > .02);
+  for (let i = 0; i < n; i++) { const x = ((i % GN + .5) / GN * SPAN - HALF) * .9, z = ((((i / GN) | 0) + .5) / GN * SPAN - HALF) * .9; let r = 0; for (const h of hs) { const d = (x - h.x) * (x - h.x) + (z - h.z) * (z - h.z); if (d < .6) r = Math.max(r, h.g * Math.exp(-d / (.045 + .06 * h.g))); } a[i * 4] = cl(Math.max(r * 1.05, W.F[i] * 2) / 1.2, 0, 1) * 255; a[i * 4 + 1] = cl(W.RE[i] / re / 1.3, 0, 1) * 255; a[i * 4 + 2] = cl(Math.abs(W.F[i] - W.OLD[i]) * 5, 0, 1) * 255; a[i * 4 + 3] = cl(W.DW[i], 0, 1) * 255; } postMessage({ k: 'field', n: GN, span: SPAN, a, slow: W.slow, gs: W.g / 1.03, food: Float32Array.from(W.food.flatMap((q) => [q.x * .9, q.z * .9, q.am / q.cap, q.k, q.own, W.inside(q.x, q.z, 1) ? 1 : 0])), pits: W.pits.map((p) => [p.x * .9, p.z * .9, p.fill, p.d]), flora: W.flora.map((F) => ({ k: F.k, f: F.f, g: F.g, twin: F.twin, name: F.name, bad: F.bad, feed: F.feed, juice: F.juice })), plants: W.plants.map((p) => [Math.round(p.s * 1e5), p.k, p.x * .9, p.z * .9, p.am, p.s]) }, [a.buffer]); }
+function sendState() {
+  if (W.sp.length !== spN) { spN = W.sp.length; postMessage({ k: 'species', list: W.sp }); }
+  const c = new Float32Array(W.cre.length * 15), v = new Float32Array(W.vel.all.length * 16); let i = 0, m = 0;
+  for (const q of W.cre) { c.set([q.id, KIND[q.kind] ?? 10 + +q.kind.slice(1), q.x * .9, q.z * .9, q.an, W.grown(q), q.big, q.seed, (W.t - q.born) / TPD, ...q.lk], i); i += 15; }
+  for (const q of W.vel.all) if (q.on) { v.set([q.id, q.x * .9, q.z * .9, q.an, q.land, q.h, q.seed, 0, ...q.g], m); m += 16; }
+  postMessage({ k: 'state', t: W.t, c, v: v.slice(0, m), rate, f: W.folk.filter((q) => !q.dead).map(one) });
+}
+/* one of those with minds: enough to draw it by */
+function one(q) { const M = q.mem.slice().sort((a, b) => b.s - a.s).slice(0, 11), L = new Array(11).fill(0); M.forEach((m, i) => { L[i] = Math.min(1, .25 + m.s); }); let d = -1; if (q.dream) d = M.findIndex((m) => m.x === q.dream.x && m.z === q.dream.z); return { id: q.id, name: q.name, form: q.form, mix: q.mix, seed: q.seed, lk: q.lk, x: q.x * .9, z: q.z * .9, an: q.an, up: q.up, sp: q.sp, sleep: q.sleep > 0, doing: q.doing, size: q.size(W), age: q.age(W) * YEAR, dead: false, sig: q.sig && W.t - q.sig.t < 6 ? q.sig : null, fresh: 1, lights: L, dreamAt: d, seen: W.seen(q), hark: W.t - q.hark < 2.2 }; }
+const WANT = ['food', 'water', 'warmth', 'rest', 'company', 'to feel well'];
+function mind(q) { const p = q.aim, t = q.doing === 'going to' || q.doing === 'going back' ? p && (p.t || (p.m && { m: p.m })) : q.at, what = t ? (t.m ? null : W.nameOf(t)) : null, b = Object.entries(q.bond).filter(([k, v]) => v > .15).map(([k, v]) => [k === 'you' ? 'you' : (W.folk.find((o) => o.id === +k && !o.dead) || {}).name, v]).filter((e) => e[0]).sort((x, y) => y[1] - x[1]).slice(0, 4), here = {};
+  const kinds = q.con.map((c) => c.q[0].m), eat = (c) => c && c.q[0].m; const L = q.know.map((k) => { const c = q.con[+(k.key.match(/^(?:eat|drink|bad|apart)(\d+)$/) || [])[1]]; return { key: k.key.replace(/\d+$/, ''), words: k.words, y: (k.t - q.born) / TPD / YEAR, as: c ? like(c.f) : null, w: k.key.startsWith('say"') || k.key.startsWith('ear"') ? k.key.slice(4) : null }; });
+  return { id: q.id, name: q.name, form: q.form, age: q.age(W), stage: q.stage(W), gen: q.gen, dead: !!q.dead, cause: q.cause, need: q.need.slice(), health: q.health, doing: q.sleep ? (q.dream ? 'dreaming' : 'asleep') : q.doing, what, why: p ? p.why : '', dream: q.sleep && q.dream ? (q.dream.joined ? 'digging, and water' : like((q.con[q.dream.c] || { f: null }).f)) : null, mem: q.mem.length, kinds: q.con.length, dreams: q.dreams, meals: q.stat.meals, drinks: q.stat.drinks, digs: q.stat.digs, sick: q.stat.sick || 0, self: q.self.sure, bond: b, know: L, places: q.id === ask ? q.mem.slice().sort((a, b) => b.s - a.s).slice(0, 12).map((m) => [m.x * .9, m.z * .9, m.s, m.o[5] > .1 ? 2 : m.o[1] < -.03 ? 1 : 0]) : [] }; }
+/* what its own kind of thing most resembles, for us to read. it has no such words */
+function like(f) { if (!f) return null; let b = null, bd = .36; const T = [['water', [1, 0, 0, 0, .3, .1, .9, 0]], ['dug water', [.95, 0, 0, 0, .3, .1, .25, 0]], ['dew', [.45, 0, 0, 0, .2, 0, .6, 0]], ['gold food', [0, 1, 0, 0, .5, 0, .2, 0]], ['pink food', [0, 0, 1, 0, .5, 0, .2, 0]], ['violet food', [0, 0, 0, 1, .5, 0, .2, 0]], ['mist cup', [.35, 0, 0, 0, .5, 0, .3, 0]], ...W.flora.map((F) => [F.name, F.f])]; for (const [n, g] of T) { let d = 0; for (let i = 0; i < 8; i++) d += (g[i] - f[i]) ** 2; d = Math.sqrt(d); if (d < bd) { bd = d; b = n; } } return b; }
+function tongue() { const K = Object.keys(W.words).map((k) => [k, W.words[k]]).filter((e) => e[1].n > 1).sort((a, b) => b[1].n - a[1].n).slice(0, 24); return { total: W.said_ || 0, kinds: Object.keys(W.words).length, list: K.map(([k, w]) => { const g = W.guess(k); return { k, p: w.p, n: w.n, by: Object.keys(w.by).map(Number), day: w.day, last: w.last, g: g[0], c: g[1] }; }), log: W.log.slice(-7).reverse(), yours: Object.keys(W.yours).length }; }
+function sendStat() {
+  statAt = performance.now(); const n = {}; for (const c of W.cre) n[c.kind] = (n[c.kind] || 0) + 1; n.vel = W.vel.alive;
+  const vs = W.vel.all.filter((q) => q.on), mean = (k) => vs.reduce((a, q) => a + q[k], 0) / Math.max(1, vs.length), near = (x, z, d, kind) => W.cre.filter((c) => c.kind === kind && Math.hypot(c.x - x, c.z - z) < d).length;
+  const F = (x, z) => Math.round(50 + 42 * W.heat(x, z) - 4 * W.wx.rain);
+  postMessage({ k: 'stat', t: W.t, day: W.day, n, g: W.g, ground: W.ground, wx: { aloft: W.wx.aloft, rain: W.wx.rain, hist: W.wx.hist }, pools: W.pools.filter((p) => p.born).length, food: W.food.filter((q) => W.inside(q.x, q.z, 1)).length, ev: W.ev.slice(-60), once: W.once,
+    homes: W.homes.filter((h) => h.said && h.g > .05).map((h) => ({ n: h.n, o: h.o, x: h.x, z: h.z, g: h.g, v: h.v, up: h.up, low: h.low, f: F(h.wx, h.wz), snails: near(h.wx, h.wz, .2, 'snail') })),
+    pool: W.pools[0] && W.pools[0].born ? { x: W.pools[0].x * .9, z: W.pools[0].z * .9, fill: W.pools[0].fill, dir: W.pools[0].dir, born: W.pools[0].born, f: F(W.pools[0].x, W.pools[0].z) } : null,
+    warm: { x: W.warm.x * .9, z: W.warm.z * .9, f: F(W.warm.x, W.warm.z), cups: near(W.warm.x, W.warm.z, .3, 'cup') }, cool: { x: W.cool.x * .9, z: W.cool.z * .9, f: F(W.cool.x, W.cool.z), dew: near(W.cool.x, W.cool.z, .35, 'dew') },
+    vel: { gen: W.vel.gen, day: W.vel.day, alive: W.vel.alive, gone: W.vel.gone, came: W.vel.came, ground: W.vel.ground, mem: W.vel.mem, mean: W.vel.mean, x: mean('x') * .9, z: mean('z') * .9, f: vs.length ? F(mean('x'), mean('z')) : 0 }, skip, skill: W.skill, sp: W.sp.map((s) => ({ k: s.k, name: s.name, from: s.from, way: s.way, seek: s.seek, hue: s.hue, born: s.born, gone: s.gone })), who: who(), folk: W.folk.map(mind), second: W.second, came: W.came, tongue: W.folk.length ? tongue() : null });
+}
+function who() { const c = ask && W.cre.find((q) => q.id === ask); return c && c.m ? { id: c.id, w: c.m.w.slice(0, 9), eaten: c.m.eaten, grown: W.grown(c), lost: c.need > .3 ? c.m.hungry / TPD : 0, need: c.need, places: c.m.places.filter((p) => p.v > .08).map((p) => [p.x * .9, p.z * .9, p.v]) } : null; }
+function beat() {
+  const now = performance.now(), dt = Math.min(.5, (now - last) / 1000); last = now; if (!W) return; let n = 0; const stop = now + 28;
+  if (skip > 0) { const e = now + 90; while (skip > 0 && performance.now() < e) { const k = Math.min(skip, 96); W.run(k); skip -= k; n += k; } acc = 0; }
+  else { acc += dt * rate; if (W.folk.length) { while (acc >= 1 / PART && performance.now() < stop) { W.part(); acc -= 1 / PART; n += 1 / PART; } } else while (acc >= 1 && performance.now() < stop) { W.tick(); acc--; n++; } if (acc > 60) acc = 60; }
+  if (!LIVE_.watched()) return;
+  if (n) { if (W.t - fieldAt >= 400 || fieldAt < 0) sendField(); if ((W.t - skinAt >= 400 && now - skinT > 700) || (skip === 0 && n > 50 && W.t - skinAt >= 200)) sendSkin(); sendState(); }
+  if (now - statAt > 250) sendStat();
+}
+function hello() { spN = 0; sendState(); sendField(); sendSkin(); sendState(); sendStat(); }
+onmessage = (e) => { const d = e.data; if (d.k === 'new') { H = d.h; W = new World(d.seed); W.shelters(); sendField(); sendSkin(); sendState(); sendStat(); last = performance.now(); } else if (d.k === 'open') { H = d.h; W = World.load(d.s); spN = 0; sendState(); sendField(); sendSkin(); sendState(); sendStat(); last = performance.now(); } else if (d.k === 'rate') { rate = d.v; sendStat(); } else if (d.k === 'ask') { ask = d.id; if (W) sendStat(); } else if (d.k === 'skip') skip += d.v; else if (!W) return; else if (d.k === 'eye') W.look({ on: d.on, x: d.x / .9, z: d.z / .9, who: d.who }); else if (d.k === 'touch') W.touch(d.x / .9, d.z / .9, d.on); else if (d.k === 'speak') postMessage({ k: 'spoke', L: W.speak(d.text) }); else if (d.k === 'echo') postMessage({ k: 'spoke', L: [{ w: '', p: W.echo(d.s) || [] }] }); else if (d.k === 'grow') { W.run(d.v); sendField(); sendSkin(); sendState(); sendStat(); } };
+
+
+return { World, KIND, one, get W() { return W; }, set W(w) { W = w; ask = 0; spN = w.sp.length; rate = .4; }, handle: (d) => onmessage({ data: d }), stat: sendStat, species: () => { const c = W.sp.length !== spN; spN = W.sp.length; return c; } };
+}
