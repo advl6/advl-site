@@ -326,6 +326,8 @@ class World {
     const c = { id: this.id++, kind, x, z, an: this.U() * 6.28, need: .4, af: [.334, .333, .333], acc: 0, carry: 0, ck: 0, big: .75 + .35 * this.U(), born: this.t - (age || 0) * YEAR * TPD, life: life * TPD, seed: this.U() * 50, gift: (this.U() * 8) | 0, way: .4 + .6 * this.U(), tx: x, tz: z, hold: 0 };
     /* how it looks comes from one of its own kind, never quite the same */
     const kin = this.cre.filter((o) => o.kind === kind), of = kin.length ? kin[(this.U() * kin.length) | 0].lk : null; c.lk = [0, 1, 2, 3, 4, 5].map((i) => { let v = of ? of[i] + .24 * this.N() : this.U(); v = Math.abs(v); return v > 1 ? Math.max(0, 2 - v) : v; });
+    /* the kind of shell runs in the family. one from elsewhere brings its own, and now and then a young one's comes out different. no chance is spent on it, so nobody's life changes */
+    if (kind === 'snail' || kind === 'pond' || kind === 'dew') { const h = Math.imul(c.id + 17, 2654435761) >>> 0, any = [[0, 1, 2, 3, 4, 5, 0], [2, 0, 5, 1, 0], [0, 1, 0, 3, 6]][['snail', 'pond', 'dew'].indexOf(kind)], pr = kin.length ? kin[h % kin.length] : null; c.sk = pr && (h >>> 9) % 100 > (kind === 'snail' ? 5 : 2) ? pr.sk || 0 : any[(h >>> 16) % any.length]; }
     this.cre.push(c); return c;
   }
   /* the fuzz (hers, Dec 27): where nobody walks it never stops growing, only slows, the way the world does. LG is how many years a place has been left alone; each step takes some of that away.
@@ -417,7 +419,7 @@ class World {
     let b = null, bv = -9; for (let k = 0; k < 24; k++) { const p = this.spot((x, z) => this.likes(s, x, z), 6, .9), v = p[2]; if (v > bv) { bv = v; b = p; } } if (far) b = this.rim(); this.sp.push(s); for (let i = 0; i < 2 + 2 * U(); i++) { const c = this.add(s.k, b[0] + .02 * this.N(), b[1] + .02 * this.N(), far ? s.life * (.15 + .25 * U()) : 0); if (far) c.far = 1; } this.note(from ? `${name} came from the ${from.name.toLowerCase()}` : far ? `${name} came from somewhere else` : `The first ${name.toLowerCase()}`, 'new', b[0], b[1]); this.ev[this.ev.length - 1].h = hue; return s;
   }
   /* not everything here began here. now and then one comes in over the rim, already grown, with a life behind it nobody knows (Ariana, Dec 27) */
-  stray(kind) { const [x, z] = this.rim(), c = this.add(kind, x, z, .9 + 1.6 * this.U()); c.far = 1; c.an = Math.atan2(-z, -x); if (!this.once.snail) this.first('snail', 'A snail came from somewhere else', x, z); else this.note('Another snail came from somewhere else', 'stray', x, z); return c; }
+  stray(kind) { const [x, z] = this.rim(), c = this.add(kind, x, z, .9 + 1.6 * this.U()); c.far = 1; if (c.sk != null) { const h = Math.imul(c.id + 5, 2246822519) >>> 0; c.sk = [0, 1, 2, 3, 4, 5][(h >>> 13) % 6]; } c.an = Math.atan2(-z, -x); if (!this.once.snail) this.first('snail', 'A snail came from somewhere else', x, z); else this.note('Another snail came from somewhere else', 'stray', x, z); return c; }
   /* how well a spot suits a kind */
   likes(s, x, z) { if (!this.inside(x, z, .93)) return -1; const u = this.heat(x, z); switch (s.seek) { case 0: return cl((u - .45) * 2.2, 0, 1); case 1: return this.DW[cell(x, z)]; case 2: return cl(this.cov(cell(x, z)) * 1.4, 0, 1); case 3: return this.inside(x, z, .70) ? .05 : .9; default: return cl(1 - Math.abs(u - .5) * 4, 0, 1); } }
   other(c) {
@@ -523,7 +525,7 @@ class World {
     const k = this.u * this.room, left = []; for (const c of this.cre) { if (this.t - c.born < c.life) { left.push(c); continue; } if (c.kind === 'snail') this.give(c); } this.cre = left;
     const fed = this.food.filter((q) => q.am > .45 && this.inside(q.x, q.z, .95)).length, room = { snail: fed > 2 || this.once.snail ? 1 + Math.round(9 * k) : 0, dew: this.u > .31 ? Math.round(150 * k * cl(this.ground.dew / 30, 0, 1)) : 0, cup: this.u > .16 ? Math.round(13 * k) : 0, drift: this.u > .45 ? Math.round(6.4 * k) : 0, deep: this.u > .88 ? 1 : 0, pond: this.pools[0] && this.pools[0].born && day - this.pools[0].born > 60 ? 3 + Math.round(20 * this.pools[0].area) : 0 }, cnt = {}; for (const c of this.cre) cnt[c.kind] = (cnt[c.kind] || 0) + 1;
     const near = (kind, x, z, d) => this.cre.some((c) => c.kind === kind && Math.hypot(c.x - x, c.z - z) < d);
-    if ((cnt.snail || 0) < room.snail && this.U() < (cnt.snail ? .02 : .015)) { const s = this.of('snail').filter((c) => c.need < .5 && this.grown(c) > .8), m = s[(this.U() * s.length) | 0]; if (m) { const y = this.add('snail', m.x, m.z); y.m = this.mind(m.m); y.par = m.id; y.lk = m.lk.map((v) => { v = Math.abs(v + .26 * this.N()); return v > 1 ? Math.max(0, 2 - v) : v; }); } else if (!cnt.snail) this.stray('snail'); }
+    if ((cnt.snail || 0) < room.snail && this.U() < (cnt.snail ? .02 : .015)) { const s = this.of('snail').filter((c) => c.need < .5 && this.grown(c) > .8), m = s[(this.U() * s.length) | 0]; if (m) { const y = this.add('snail', m.x, m.z); y.m = this.mind(m.m); y.par = m.id; if ((Math.imul(y.id + 3, 2654435761) >>> 9) % 100 > 5) y.sk = m.sk || 0; y.lk = m.lk.map((v) => { v = Math.abs(v + .26 * this.N()); return v > 1 ? Math.max(0, 2 - v) : v; }); } else if (!cnt.snail) this.stray('snail'); }
     if (cnt.snail && cnt.snail < room.snail && this.U() < .0005) this.stray('snail');
     if ((cnt.dew || 0) < room.dew && this.U() < .30) { const p = this.spot((x, z) => this.DW[cell(x, z)] + .9 * this.U(), 9, .95); for (let i = 0; i < 1 + this.U() * 3; i++) this.add('dew', p[0] + this.N() * .02, p[1] + this.N() * .02); this.first('dewsnail', 'Dew snails came', p[0], p[1]); }
     if ((cnt.cup || 0) < room.cup && this.U() < .05) { const p = this.spot((x, z) => near('cup', x, z, .06) ? -1 : this.heat(x, z) - this.cov(cell(x, z)) * .3 + .1 * this.U(), 30, .9); this.add('cup', p[0], p[1]); this.first('cup', 'The first mist cup opened', p[0], p[1]); }
@@ -648,7 +650,7 @@ function sendField() { fieldAt = W.t; const n = GN * GN, a = new Uint8Array(n * 
 function sendState() {
   if (W.sp.length !== spN) { spN = W.sp.length; postMessage({ k: 'species', list: W.sp }); }
   const c = new Float32Array(W.cre.length * 15), v = new Float32Array(W.vel.all.length * 16); let i = 0, m = 0;
-  for (const q of W.cre) { c.set([q.id, KIND[q.kind] ?? 10 + +q.kind.slice(1), q.x * .9, q.z * .9, q.an, W.grown(q), q.big, q.seed, (W.t - q.born) / TPD, ...q.lk], i); i += 15; }
+  for (const q of W.cre) { c.set([q.id, KIND[q.kind] ?? 10 + +q.kind.slice(1), q.x * .9, q.z * .9, q.an, W.grown(q), q.big, q.seed + 100 * (q.sk || 0), (W.t - q.born) / TPD, ...q.lk], i); i += 15; }
   for (const q of W.vel.all) if (q.on) { v.set([q.id, q.x * .9, q.z * .9, q.an, q.land, q.h, q.seed, 0, ...q.g], m); m += 16; }
   postMessage({ k: 'state', t: W.t, c, v: v.slice(0, m), rate, f: W.folk.filter((q) => !q.dead).map(one), th: thingsNow() });
 }
