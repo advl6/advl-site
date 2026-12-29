@@ -23,7 +23,7 @@ export class World extends DurableObject {
   async read(d) { const R = this.sql.exec('SELECT b FROM body WHERE d = ? ORDER BY n', d).toArray(); return R.length ? ungz(new Blob(R.map((r) => r.b))) : null; }
   /* the newest save that opens; a broken one never ends the world */
   async open() {
-    const c = this.get('clock'); if (!c) return; const days = this.sql.exec("SELECT DISTINCT d FROM body WHERE d != 'now' ORDER BY d DESC").toArray().map((r) => r.d);
+    const c = this.get('clock'); if (!c) return; const days = this.sql.exec("SELECT DISTINCT d FROM body WHERE d GLOB '20*' ORDER BY d DESC").toArray().map((r) => r.d);
     for (const d of ['now', ...days]) try { const s = await this.read(d); if (!s) continue; let w = this.core.World.load(s); if (!w.g || !w.cre) throw new Error('not a world'); if (w.K < this.core.WIDE) { try { const v = this.core.World.load(s); v.stretch(this.core.WIDE / v.K); w = v; } catch (e) { console.log('could not widen', String(e)); w = this.core.World.load(s); } } this.core.W = w; this.t0 = c.t0; this.w0 = c.w0; this.saidT = this.get('saidT') ?? w.t; if (this.saidT > w.t) this.saidT = w.t; return; } catch (e) { console.log('could not open', d, String(e)); }
   }
   now() { const W = this.core.W; return W.t + (W.sub || 0) / PART; }
@@ -35,7 +35,7 @@ export class World extends DurableObject {
       const W = this.core.W, t = W.t, N = W.log.filter((e) => e.t > this.saidT), s = W.save(), b = await gz(s), at = new Date().toISOString(), today = at.slice(0, 10);
       this.ctx.storage.transactionSync(() => {
         const put = (d) => { this.sql.exec('DELETE FROM body WHERE d = ?', d); for (let i = 0, n = 0; i < b.length; i += CHUNK, n++) this.sql.exec('INSERT INTO body (d, n, b) VALUES (?, ?, ?)', d, n, b.slice(i, i + CHUNK)); }; put('now');
-        if (day || !this.sql.exec('SELECT 1 FROM body WHERE d = ? LIMIT 1', today).toArray().length) { put(today); const D = this.sql.exec("SELECT DISTINCT d FROM body WHERE d != 'now' ORDER BY d DESC").toArray().map((r) => r.d); for (const d of D.slice(14)) this.sql.exec('DELETE FROM body WHERE d = ?', d); }
+        if (day || !this.sql.exec('SELECT 1 FROM body WHERE d = ? LIMIT 1', today).toArray().length) { put(today); const D = this.sql.exec("SELECT DISTINCT d FROM body WHERE d GLOB '20*' ORDER BY d DESC").toArray().map((r) => r.d); for (const d of D.slice(14)) this.sql.exec('DELETE FROM body WHERE d = ?', d); }
         if (N.length) { this.saidT = N[N.length - 1].t; this.sql.exec('INSERT INTO sig (at, j) VALUES (?, ?)', at, N.map((e) => JSON.stringify({ ...e, day: Math.floor(e.t / 24), at })).join('\n')); this.set('saidT', this.saidT); }
         this.set('clock', { t0: this.t0, w0: this.w0 }); this.set('saved', { at, t });
       }); this.savedAt = Date.now();
@@ -45,21 +45,29 @@ export class World extends DurableObject {
 
   /* ---- while someone looks ---- */
   beat() {
-    if (!this.core.W || !this.live.size) return this.rest(); const now = Date.now(); this.catchUp(60);
+    if (!this.core.W || !this.live.size) return this.rest(); const now = Date.now(); this.catchUp(60); this.watched(now);
     if (now - this.sentAt > 380) { this.sentAt = now; this.state(); } if (now - this.statAt > 1600) { this.statAt = now; this.core.stat(); }
     if (this.core.W.t - this.bodyT >= 400) this.body(); if (now - this.savedAt > 60e3) this.ctx.waitUntil(this.save());
+  }
+  /* the volcanic pool goes when someone at a computer watches it for a minute. phones don't count, and neither do Claude's quiet looks */
+  watched(now) {
+    const W = this.core.W, E = W.E, dt = Math.min(.5, (now - (this.beatAt || now)) / 1000); this.beatAt = now; if (!E || !E.ready || E.t0 != null) return; const on = [...this.live].some((s) => !s.quiet && !s.ph && now - (s.near || 0) < 1700);
+    /* the moment before is kept, so it can be watched again from there */
+    if (on && (E.watch || 0) + dt >= 60) { const s = W.save(); this.ctx.waitUntil((async () => { const b = await gz(s); this.ctx.storage.transactionSync(() => { this.sql.exec("DELETE FROM body WHERE d = 'again'"); for (let i = 0, n = 0; i < b.length; i += CHUNK, n++) this.sql.exec('INSERT INTO body (d, n, b) VALUES (?, ?, ?)', 'again', n, b.slice(i, i + CHUNK)); }); })()); }
+    if (W.watchPool(on, dt)) { this.set('broke', new Date().toISOString()); this.body(); this.core.stat(); this.ctx.waitUntil(this.save()); }
   }
   wake() { if (!this.timer) this.timer = setInterval(() => { try { this.beat(); } catch (e) { console.log('beat', String(e && e.stack || e)); } }, 125); }
   rest() { if (this.timer) { clearInterval(this.timer); this.timer = null; } this.ctx.waitUntil(this.save()); }
   body() { this.bodyT = this.core.W.t; this.bodyV++; this.bodyS = null; this.cast({ k: 'body', v: this.bodyV }); }
   /* where everyone is, small enough for a phone: what never changes is told once */
   state(all) {
-    const W = this.core.W, C = W.cre, V = W.vel.all.filter((q) => q.on), KIND = this.core.KIND, cards = []; if (all) this.known.clear();
+    const W = this.core.W, { C, V, kn } = this.core.everyone(), nk = kn.length / 15, KIND = this.core.KIND, cards = []; if (all) this.known.clear();
     for (const q of C) if (!this.known.has(q.id)) { this.known.add(q.id); cards.push([q.id, KIND[q.kind] ?? 10 + +q.kind.slice(1), q.big, +(q.seed + 100 * (q.sk || 0)).toFixed(5), q.born, ...q.lk.map((v) => +v.toFixed(3))]); } for (const q of V) if (!this.known.has('v' + q.id)) { this.known.add('v' + q.id); cards.push(['v' + q.id, +q.seed.toFixed(5), ...Array.from(q.g, (v) => +v.toFixed(4))]); }
     if (this.known.size > 4000) { this.known.clear(); }
-    const wrap = (a) => { a %= 6.283185; return a > 3.141593 ? a - 6.283185 : a < -3.141593 ? a + 6.283185 : a; }, b = new ArrayBuffer(8 + C.length * 12 + V.length * 14), D = new DataView(b), I = (o, v, s) => D.setInt16(o, Math.max(-32767, Math.min(32767, Math.round(v * s))), true); D.setUint32(0, C.length, true); D.setUint32(4, V.length, true); let o = 8;
-    for (const q of C) { D.setUint32(o, q.id, true); I(o + 4, q.x * .9, 6000); I(o + 6, q.z * .9, 6000); I(o + 8, wrap(q.an), 10000); I(o + 10, W.grown(q), 8000); o += 12; } for (const q of V) { D.setUint32(o, q.id, true); I(o + 4, q.x * .9, 6000); I(o + 6, q.z * .9, 6000); I(o + 8, wrap(q.an), 10000); I(o + 10, q.land, 10000); I(o + 12, q.h, 6000); o += 14; }
-    if (this.core.species()) this.cast({ k: 'species', list: W.sp }); this.cast({ k: 'st', t: W.t, cards, f: W.folk.filter((q) => !q.dead).map(this.core.one), th: this.core.things() }, b);
+    const wrap = (a) => { a %= 6.283185; return a > 3.141593 ? a - 6.283185 : a < -3.141593 ? a + 6.283185 : a; }, b = new ArrayBuffer(8 + C.length * 12 + V.length * 14 + nk * 30), D = new DataView(b), I = (o, v, s) => D.setInt16(o, Math.max(-32767, Math.min(32767, Math.round(v * s))), true); D.setUint32(0, C.length, true); D.setUint32(4, V.length, true); let o = 8;
+    for (const q of C) { D.setUint32(o, q.id, true); I(o + 4, q.x * .9, 6000); I(o + 6, q.z * .9, 6000); I(o + 8, wrap(q.an), 10000); I(o + 10, q.gr ?? W.grown(q), 8000); o += 12; } for (const q of V) { D.setUint32(o, q.id, true); I(o + 4, q.x * .9, 6000); I(o + 6, q.z * .9, 6000); I(o + 8, wrap(q.an), 10000); I(o + 10, q.land, 10000); I(o + 12, q.h, 6000); o += 14; }
+    /* later kinds: who, which line, which step, where, how deep, how big */ for (let j = 0; j < nk; j++, o += 30) { const r = kn.slice(j * 15, j * 15 + 15); D.setUint32(o, r[0], true); D.setUint8(o + 4, r[1] & 255); D.setUint8(o + 5, r[2]); D.setUint8(o + 6, (r[10] ? 1 : 0) + (r[12] ? 2 : 0)); D.setUint8(o + 7, r[1] >> 8); I(o + 8, r[3], 6000); I(o + 10, r[4], 6000); I(o + 12, wrap(r[5]), 10000); I(o + 14, wrap(r[6]), 10000); I(o + 16, r[7], 10000); I(o + 18, r[8], 3000); I(o + 20, r[9], 2500); I(o + 22, r[11] % 60, 500); D.setUint32(o + 24, Math.max(0, Math.round(r[13] * 10)), true); D.setUint16(o + 28, Math.min(65535, r[14]), true); }
+    if (this.core.species()) this.cast({ k: 'species', list: W.sp }); this.cast({ k: 'st', t: W.t, cards, f: W.folk.filter((q) => !q.dead).map(this.core.one), th: this.core.things(), nk }, b);
   }
   cast(m, b) { if (!this.live.size) return; const f = this.pack(m, b), often = m.k === 'st' || m.k === 'stat'; for (const s of this.live) { if (often && s.owed > 5 && !(m.cards && m.cards.length)) continue; if (often) s.owed++; try { s.send(f); } catch (e) { this.gone(s); } } }
   pack(m, b) { const h = new TextEncoder().encode(JSON.stringify(m, (k, v) => typeof v === 'number' && !Number.isInteger(v) ? +v.toFixed(4) : v)), o = new Uint8Array(4 + h.length + (b ? b.byteLength : 0)); new DataView(o.buffer).setUint32(0, h.length, true); o.set(h, 4); if (b) o.set(new Uint8Array(b), 4 + h.length); return o; }
@@ -77,12 +85,16 @@ export class World extends DurableObject {
       this.live.add(s); s.send(this.pack(this.about())); if (W) { this.catchUp(STEP); s.send(this.pack({ k: 'species', list: W.sp })); if (!this.bodyV || W.t - this.bodyT > 40) this.body(); else s.send(this.pack({ k: 'body', v: this.bodyV })); this.state(true); this.core.stat(); this.wake(); if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + 5 * 60e3); }
       return new Response(null, { status: 101, webSocket: a });
     }
+    if (p === 'body' && u.searchParams.get('d') === 'again') { const R = this.sql.exec("SELECT b FROM body WHERE d = 'again' ORDER BY n").toArray(); return R.length ? new Response(new Blob(R.map((r) => r.b)), { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } }) : J({ error: 'none' }, 404); }
+    /* is it time, and is a computer of hers looking? for the notice */
+    if (p === 'ready') { if (W) this.catchUp(STEP); const E = W && W.E; return J({ time: !!(E && E.ready && E.t0 == null), here: [...this.live].some((s) => !s.ph && !s.quiet) }); }
     if (p === 'body' && W) { if (!this.bodyS) this.bodyS = gz(W.save()); return new Response(await this.bodyS, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } }); }
     if (p === 'signals') { const q = this.sql.exec('SELECT j FROM sig ORDER BY id'), e = new TextEncoder(); return new Response(new ReadableStream({ pull(c) { const r = q.next(); if (r.done) c.close(); else c.enqueue(e.encode(r.value.j + '\n')); } }), { headers: { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'attachment; filename="signals.jsonl"', 'cache-control': 'no-store' } }); }
     return J({ error: 'none' }, 404);
   }
   hear(s, d) {
     if (!d || typeof d.k !== 'string') return; if (d.k === 'got') { s.owed = Math.max(0, s.owed - 1); return; }
+    if (d.k === 'hi') { s.ph = d.ph ? 1 : 0; s.quiet = d.quiet ? 1 : 0; s.desk = d.desk ? 1 : 0; return; } if (s.quiet && d.k !== 'ask') return; if (d.k === 'near') { s.near = Date.now(); return; }
     if (d.k === 'desk' && d.cam) { const c = {}; for (const k of ['az', 'el', 'zoom', 'tx', 'ty', 'tz']) c[k] = num(d.cam[k]) ? d.cam[k] : k === 'zoom' ? 1 : 0; c.follow = Number.isInteger(d.cam.follow) ? d.cam.follow : null; this.set('desk', c); return this.cast({ k: 'desk', cam: c }); } const W = this.core.W, H = this.core.handle; if (!W) return;
     if (d.k === 'ask') return H({ k: 'ask', id: +d.id || 0 }); if (d.k === 'eye' && num(d.x) && num(d.z)) { s.eye = d.on ? 1 : 0; if (!d.on && [...this.live].some((c) => c.eye)) return; return H({ k: 'eye', on: d.on ? 1 : 0, x: d.x, z: d.z, who: +d.who || 0 }); } if (d.k === 'touch' && num(d.x) && num(d.z)) return H({ k: 'touch', x: d.x, z: d.z, on: d.on ? 1 : 0 }); if (d.k === 'speak' && typeof d.text === 'string') return H({ k: 'speak', text: d.text.slice(0, 120) }); if (d.k === 'echo' && typeof d.s === 'string' && (Object.hasOwn(W.words, d.s) || Object.hasOwn(W.duos || {}, d.s))) return H({ k: 'echo', s: d.s });
   }

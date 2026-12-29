@@ -50,6 +50,11 @@ export default {
         if (pr.wishAt !== 'now' && due(pr.wishAt, now) && (await kvGet(e, 'sent_wish')) !== today) { await kvSet(e, 'sent_wish', today); await wishRoundup(e).catch(() => {}); }
         if (+now.slice(3) < 15) await watchAll(e).catch(() => {});
       }
+      // the world: when it's time, one notice a day, in the daytime, once a computer of hers is looking at it (her desktop background counts)
+      if (env.WORLD && now >= '08:00' && now < '22:30') try {
+        const e = scope(env, ''); if ((await kvGet(e, 'sent_world')) !== today) { const r = await (await env.WORLD.get(env.WORLD.idFromName('ariana')).fetch(new Request('https://advl.studio/api/world/ready', { headers: { 'x-world-owner': '1' } }))).json();
+          if (r.time && r.here) { await kvSet(e, 'sent_world', today); await pushAll(e, { title: 'It’s time.', body: 'Open the world.', url: '/world' }); } }
+      } catch (x) {}
     })());
   }
 };
