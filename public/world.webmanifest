@@ -1,0 +1,17 @@
+{
+  "id": "/world",
+  "name": "The world",
+  "short_name": "The world",
+  "start_url": "/world",
+  "scope": "/world",
+  "display": "standalone",
+  "background_color": "#08082b",
+  "theme_color": "#08082b",
+  "icons": [
+    {
+      "src": "/img/world/icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

@@ -27,6 +27,7 @@ export default {
     if (url.pathname.startsWith('/api/world/')) {
       if (!env.WORLD) return J({ error: 'asleep' }, 503);
       let owner = false; try { await schema(env); owner = (await signedIn(request, env)) === ''; } catch (e) {}
+      if (url.pathname.startsWith('/api/world/push/')) { if (!owner) return J({ error: 'signin' }, 401); try { return await worldPush(request, env, url.pathname.slice(16)); } catch (e) { return J({ error: 'server', detail: String(e && e.message || e) }, 500); } }
       const h = new Headers(request.headers); h.set('x-world-owner', owner ? '1' : '0'); h.delete('authorization');
       return env.WORLD.get(env.WORLD.idFromName('ariana')).fetch(new Request(request, { headers: h }));
     }
@@ -50,11 +51,14 @@ export default {
         if (pr.wishAt !== 'now' && due(pr.wishAt, now) && (await kvGet(e, 'sent_wish')) !== today) { await kvSet(e, 'sent_wish', today); await wishRoundup(e).catch(() => {}); }
         if (+now.slice(3) < 15) await watchAll(e).catch(() => {});
       }
-      // the world: when it's time, one notice a day, in the daytime, once a computer of hers is looking at it (her desktop background counts)
-      if (env.WORLD && now >= '08:00' && now < '22:30') try {
-        const e = scope(env, ''); if ((await kvGet(e, 'sent_world')) !== today) { const r = await (await env.WORLD.get(env.WORLD.idFromName('ariana')).fetch(new Request('https://advl.studio/api/world/ready', { headers: { 'x-world-owner': '1' } }))).json();
-          if (r.time && r.here) { await kvSet(e, 'sent_world', today); await pushAll(e, { title: 'It’s time.', body: 'Open the world.', url: '/world' }); } }
-      } catch (x) {}
+      // the world sends its own (12/29, Ariana: "notifications should come through the world"), to the devices signed up on its page (table wsubs), from 8 in the morning to midnight
+      if (env.WORLD && now >= '08:00') try {
+        const e = scope(env, ''), r = await worldNow(env), n = await worldDevices(env);
+        // someone came: in the words of its own log
+        const told = await kvGet(e, 'world_told'); if (n && told != null) { const L = (r.ev || []).filter(v => v.d > +told); if (L.length) { await kvSet(e, 'world_told', String(Math.max(...L.map(v => v.d)))); await pushAll(env, { title: 'The world', body: L.map(v => v.n + '.').join(' '), url: '/world' }, false, 'wsubs'); } }
+        // when it's time: one notice a day, in the daytime, once a computer of hers is looking at it (her desktop background counts). until a device is signed up with the world, the closet still sends this one, so it can't be missed
+        if (now < '22:30' && r.time && r.here && (await kvGet(e, 'sent_world')) !== today) { await kvSet(e, 'sent_world', today); await pushAll(n ? env : e, { title: 'It’s time.', body: 'Open the world.', url: '/world' }, false, n ? 'wsubs' : 'subs'); }
+      } catch (x) { console.log('world notice', String(x && x.message || x)); }
     })());
   }
 };
@@ -837,12 +841,29 @@ async function sendPush(env, sub, payload) {
   if (res.status >= 300) { const t = (await res.text().catch(() => '')).slice(0, 200); sendPush.last = { s: res.status, why: (t.match(/"reason"\s*:\s*"([^"]+)/) || [])[1] || t.replace(/<[^>]+>/g, ' ').trim().slice(0, 80), host: ep.host }; console.log('push failed', res.status, ep.host, t); }
   return res.status;
 }
-async function pushAll(env, payload, report) {
-  const rows = (await env.DB.prepare('SELECT * FROM subs').all()).results; let sent = 0; const fails = [];
+/* ---------- the world's own notifications ---------- */
+const worldTable = env => env.DB.prepare('CREATE TABLE IF NOT EXISTS wsubs (endpoint TEXT PRIMARY KEY, sub TEXT, created INTEGER)').run();
+const worldDevices = async env => { await worldTable(env); return (await env.DB.prepare('SELECT COUNT(*) AS n FROM wsubs').first()).n; };
+const worldNow = async env => (await env.WORLD.get(env.WORLD.idFromName('ariana')).fetch(new Request('https://advl.studio/api/world/ready', { headers: { 'x-world-owner': '1' } }))).json();
+async function worldPush(request, env, path) {
+  if (path === 'key') return J({ key: (await vapid(env)).pub });
+  if (request.method !== 'POST' || request.headers.get('x-world') !== '1') return J({ error: 'none' }, 404);
+  await worldTable(env); const b = await request.json().catch(() => ({}));
+  if (path === 'sub') {
+    const s = b.sub; if (!s || !/^https:\/\//.test(s.endpoint || '') || !s.keys || !s.keys.p256dh || !s.keys.auth) return J({ error: 'bad' }, 400);
+    if ((await kvGet(env, 'world_told')) == null || !(await worldDevices(env))) await kvSet(env, 'world_told', String((await worldNow(env)).day || 0));   // only what happens from now on
+    await env.DB.prepare('INSERT INTO wsubs (endpoint,sub,created) VALUES (?,?,?) ON CONFLICT(endpoint) DO UPDATE SET sub=excluded.sub').bind(s.endpoint, JSON.stringify(s), Date.now()).run();
+    return J({ ok: true, ...(await pushAll(env, { title: 'The world', body: 'Notifications are on.', url: '/world' }, true, 'wsubs')) });
+  }
+  if (path === 'off') { await env.DB.prepare('DELETE FROM wsubs WHERE endpoint=?').bind(String(b.endpoint || '')).run(); return J({ ok: true }); }
+  return J({ error: 'none' }, 404);
+}
+async function pushAll(env, payload, report, table = 'subs') {
+  const rows = (await env.DB.prepare('SELECT * FROM ' + table).all()).results; let sent = 0; const fails = [];
   for (const r of rows) {
     sendPush.last = null;
     const s = await sendPush(env, JSON.parse(r.sub), payload).catch(e => { sendPush.last = { s: 0, why: String(e && e.message || e).slice(0, 80) }; console.log('push error', e); return 0; });
-    if (s === 404 || s === 410) { await env.DB.prepare('DELETE FROM subs WHERE endpoint=?').bind(r.endpoint).run(); fails.push({ s, why: 'this device’s sign-up expired' }); }
+    if (s === 404 || s === 410) { await env.DB.prepare('DELETE FROM ' + table + ' WHERE endpoint=?').bind(r.endpoint).run(); fails.push({ s, why: 'this device’s sign-up expired' }); }
     else if (s >= 200 && s < 300) sent++;
     else fails.push(sendPush.last || { s });
   }

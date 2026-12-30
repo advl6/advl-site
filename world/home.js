@@ -87,7 +87,7 @@ export class World extends DurableObject {
     }
     if (p === 'body' && u.searchParams.get('d') === 'again') { const R = this.sql.exec("SELECT b FROM body WHERE d = 'again' ORDER BY n").toArray(); return R.length ? new Response(new Blob(R.map((r) => r.b)), { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } }) : J({ error: 'none' }, 404); }
     /* is it time, and is a computer of hers looking? for the notice */
-    if (p === 'ready') { if (W) this.catchUp(STEP); const E = W && W.E; return J({ time: !!(E && E.ready && E.t0 == null), here: [...this.live].some((s) => !s.ph && !s.quiet) }); }
+    if (p === 'ready') { if (W) this.catchUp(STEP); const E = W && W.E; return J({ time: !!(E && E.ready && E.t0 == null), here: [...this.live].some((s) => !s.ph && !s.quiet), day: W ? W.day : 0, ev: W ? W.ev.filter((e) => e.k === 'came' || e.k === 'came2').map((e) => ({ k: e.k, n: e.n, d: e.d })) : [] }); }
     if (p === 'body' && W) { if (!this.bodyS) this.bodyS = gz(W.save()); return new Response(await this.bodyS, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } }); }
     if (p === 'signals') { const q = this.sql.exec('SELECT j FROM sig ORDER BY id'), e = new TextEncoder(); return new Response(new ReadableStream({ pull(c) { const r = q.next(); if (r.done) c.close(); else c.enqueue(e.encode(r.value.j + '\n')); } }), { headers: { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'attachment; filename="signals.jsonl"', 'cache-control': 'no-store' } }); }
     return J({ error: 'none' }, 404);
